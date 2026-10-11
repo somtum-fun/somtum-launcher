@@ -1,0 +1,46 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using Somtum.Launcher.Services;
+
+namespace Somtum.Launcher
+{
+    public partial class App : Application
+    {
+        public static readonly Version Version = Assembly.GetExecutingAssembly().GetName().Version;
+
+        private Mutex singleInstance;
+
+        private void OnStartup(object sender, StartupEventArgs e)
+        {
+            // One launcher at a time: a second one would fight over the same downloads.
+            singleInstance = new Mutex(true, @"Local\somtum-launcher", out var first);
+            if (!first)
+            {
+                MessageBox.Show("Somtum Launcher is already open.", "Somtum Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown();
+                return;
+            }
+
+            // A previous self-update leaves nothing behind when it worked; clear what a failed one left.
+            try
+            {
+                if (Directory.Exists(Paths.Pending)) Directory.Delete(Paths.Pending, true);
+            }
+            catch
+            {
+                // In use: the next start clears it.
+            }
+
+            new MainWindow().Show();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            singleInstance?.Dispose();
+            base.OnExit(e);
+        }
+    }
+}

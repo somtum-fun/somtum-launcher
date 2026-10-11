@@ -1,0 +1,155 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+
+namespace Somtum.Launcher.Services
+{
+    /// <summary>
+    /// Modern osu!(stable), started the way Somtum Patcher starts it: pkms_injector.exe opens the player's
+    /// own osu!.exe on somtum.fun with pkms (the anti-cheat) attached, then loads the Relax/Autopilot
+    /// patcher when asked to (--with-patcher). The launcher doesn't carry pkms: it uses the Somtum Patcher
+    /// from the download list (pkms and its injector are inside it), so pkms updates without a new
+    /// launcher. The injector finds somtum-patcher.exe next to itself for the patcher step.
+    /// </summary>
+    internal static class StableClient
+    {
+        private const string patcher_name = "somtum-patcher.exe";
+        private const string injector_name = "pkms_injector.exe";
+        private static readonly string[] native_files = { "pkms.dll", injector_name };
+
+        private static string PatcherPath => Path.Combine(Paths.Stable, patcher_name);
+        private static string InjectorPath => Path.Combine(Paths.Stable, injector_name);
+
+        /// <summary>The player's osu!.exe: the one they picked, else the one osu!'s installer registered.</summary>
+        public static string FindOsu(Settings settings)
+        {
+            if (!string.IsNullOrEmpty(settings.OsuPath) && File.Exists(settings.OsuPath))
+                return settings.OsuPath;
+
+            var registered = RegisteredOsuPath();
+            if (registered != null && File.Exists(registered))
+            {
+                settings.OsuPath = registered;
+                settings.Save();
+                return registered;
+            }
+            return null;
+        }
+
+        /// <summary>osu!'s installer registers HKCR\osu!\shell\open\command as "&lt;path&gt;\osu!.exe" "%1".</summary>
+        private static string RegisteredOsuPath()
+        {
+            try
+            {
+                using (var key = Registry.ClassesRoot.OpenSubKey(@"osu!\shell\open\command"))
+                {
+                    if (key?.GetValue(null) is string command && !string.IsNullOrWhiteSpace(command))
+                    {
+                        if (command[0] == '"')
+                        {
+                            var end = command.IndexOf('"', 1);
+                            if (end > 1) return command.Substring(1, end - 1);
+                        }
+                        var space = command.IndexOf(' ');
+                        return space > 0 ? command.Substring(0, space) : command;
+                    }
+                }
+            }
+            catch
+            {
+                // No access to the registry: the player can pick osu!.exe.
+            }
+            return null;
+        }
+
+        public static bool IsOsuRunning()
+        {
+            var running = Process.GetProcessesByName("osu!");
+            foreach (var p in running) p.Dispose();
+            return running.Length > 0;
+        }
+
+        public static bool NeedsUpdate(Manifest manifest, Settings settings) =>
+            !File.Exists(PatcherPath) || !File.Exists(InjectorPath)
+            || (manifest?.Patcher?.Version != null && manifest.Patcher.Version != settings.PatcherVersion);
+
+        /// <summary>Downloads the Somtum Patcher from the list when it's new, and unpacks pkms and its injector.</summary>
+        public static async Task PrepareAsync(Manifest manifest, Settings settings, IProgress<DownloadProgress> progress, CancellationToken token)
+        {
+            var patcher = manifest?.Patcher;
+            if (patcher?.Url != null && (patcher.Version != settings.PatcherVersion || !File.Exists(PatcherPath)))
+            {
+                var download = Path.Combine(Paths.Downloads, patcher_name);
+                await Http.DownloadAsync(patcher.Url, patcher.Size, download, progress, token).ConfigureAwait(false);
+                Paths.Ensure(Paths.Stable);
+                if (File.Exists(PatcherPath)) File.Delete(PatcherPath);
+                File.Move(download, PatcherPath);
+                Unpack();
+                settings.PatcherVersion = patcher.Version;
+                settings.Save();
+            }
+            else if (!File.Exists(PatcherPath))
+            {
+                throw new InvalidOperationException("Can't reach dl.blueskychan.dev to get what stable needs. Check your connection and try again.");
+            }
+            else if (!File.Exists(InjectorPath))
+            {
+                Unpack();
+            }
+        }
+
+        /// <summary>pkms.dll and pkms_injector.exe are resources inside the patcher exe.</summary>
+        private static void Unpack()
+        {
+            var assembly = Assembly.ReflectionOnlyLoad(File.ReadAllBytes(PatcherPath));
+            foreach (var name in native_files)
+            {
+                using (var stream = assembly.GetManifestResourceStream(name))
+                {
+                    if (stream == null)
+                        throw new InvalidDataException("The downloaded Somtum Patcher is missing a part. Please try again later.");
+                    var path = Path.Combine(Paths.Stable, name);
+                    using (var file = new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+                        stream.CopyTo(file);
+                    if (File.Exists(path)) File.Delete(path);
+                    File.Move(path + ".tmp", path);
+                }
+            }
+        }
+
+        /// <summary>Starts osu! through the injector and waits until it has attached (it exits then).</summary>
+        public static async Task LaunchAsync(string osuPath, bool withPatcher)
+        {
+            var start = new ProcessStartInfo(InjectorPath)
+            {
+                Arguments = $"\"{osuPath}\"" + (withPatcher ? " --with-patcher" : ""),
+                WorkingDirectory = Paths.Stable,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+            int exitCode;
+            using (var injector = Process.Start(start) ?? throw new LaunchFailedException())
+            {
+                var exited = await Task.Run(() => injector.WaitForExit((int)TimeSpan.FromMinutes(3).TotalMilliseconds)).ConfigureAwait(false);
+                if (!exited) throw new LaunchFailedException();
+                exitCode = injector.ExitCode;
+            }
+
+            // Never say which part refused: the player gets one plain message and our Discord.
+            if (exitCode != 0) throw new LaunchFailedException();
+        }
+    }
+
+    internal sealed class LaunchFailedException : Exception
+    {
+        public LaunchFailedException()
+            : base("Launch failed. Please try again, and if it keeps happening, ask on our Discord.")
+        {
+        }
+    }
+}

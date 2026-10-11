@@ -1,0 +1,84 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Somtum.Launcher.Services
+{
+    /// <summary>
+    /// The patched 2008-2015 builds. Each one is a folder in %LocalAppData%\somtum\legacy\&lt;build&gt;,
+    /// downloaded the first time it's played. They connect to somtum.fun and load their pkms by
+    /// themselves, so launching is just starting their osu!.exe. Songs, scores and settings are kept in
+    /// that folder by the game, so an update extracts over it instead of replacing it.
+    /// </summary>
+    internal static class LegacyClient
+    {
+        private static string ExePath(string build) => Path.Combine(Paths.LegacyBuild(build), "osu!.exe");
+
+        public static bool IsInstalled(string build) => File.Exists(ExePath(build));
+
+        /// <summary>Installed from an older download than the list's (the build was patched again).</summary>
+        public static bool IsOutdated(LegacyBuild entry, Settings settings) =>
+            IsInstalled(entry.Build)
+            && settings.LegacyInstalled.TryGetValue(entry.Build, out var url)
+            && !string.Equals(url, entry.Url, StringComparison.Ordinal);
+
+        public static async Task InstallAsync(LegacyBuild entry, Settings settings, IProgress<DownloadProgress> download, IProgress<double> extract, CancellationToken token)
+        {
+            var zip = Path.Combine(Paths.Downloads, entry.Build + ".zip");
+            await Http.DownloadAsync(entry.Url, entry.Size, zip, download, token).ConfigureAwait(false);
+            try
+            {
+                await Task.Run(() => Zip.ExtractOver(zip, Paths.LegacyBuild(entry.Build), extract), token).ConfigureAwait(false);
+            }
+            finally
+            {
+                LazerClient.TryDelete(zip);
+            }
+
+            if (!IsInstalled(entry.Build))
+                throw new IOException("The download didn't have osu!.exe in it.");
+
+            settings.LegacyInstalled[entry.Build] = entry.Url;
+            settings.Save();
+        }
+
+        public static bool IsRunning(string build)
+        {
+            var exe = Path.GetFullPath(ExePath(build));
+            foreach (var process in Process.GetProcessesByName("osu!"))
+            {
+                using (process)
+                {
+                    try
+                    {
+                        if (string.Equals(process.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    catch
+                    {
+                        // Another user's or a protected process: not ours.
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static void Launch(string build)
+        {
+            var exe = ExePath(build);
+            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false });
+        }
+
+        public static void OpenFolder(string build) =>
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Paths.LegacyBuild(build)}\"") { UseShellExecute = true });
+
+        /// <summary>Builds installed but no longer in the list (shown so they can still be played).</summary>
+        public static string[] InstalledBuilds() =>
+            Directory.Exists(Paths.Legacy)
+                ? Directory.GetDirectories(Paths.Legacy).Select(Path.GetFileName).Where(IsInstalled).ToArray()
+                : new string[0];
+    }
+}
