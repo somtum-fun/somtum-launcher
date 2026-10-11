@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -45,23 +46,31 @@ namespace Somtum.Launcher.Services
             settings.Save();
         }
 
+        /// <summary>
+        /// Whether this build's osu!.exe is running. Through WMI: the old builds are 32-bit, and
+        /// Process.MainModule can't always read a 32-bit process's path.
+        /// </summary>
         public static bool IsRunning(string build)
         {
             var exe = Path.GetFullPath(ExePath(build));
-            foreach (var process in Process.GetProcessesByName("osu!"))
+            try
             {
-                using (process)
+                using (var searcher = new ManagementObjectSearcher("SELECT ExecutablePath FROM Win32_Process WHERE Name = 'osu!.exe'"))
+                using (var results = searcher.Get())
                 {
-                    try
+                    foreach (ManagementObject process in results)
                     {
-                        if (string.Equals(process.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
-                            return true;
-                    }
-                    catch
-                    {
-                        // Another user's or a protected process: not ours.
+                        using (process)
+                        {
+                            if (string.Equals(process["ExecutablePath"] as string, exe, StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
                     }
                 }
+            }
+            catch
+            {
+                // WMI unavailable: the update itself copes with a file in use (Zip.ExtractOver).
             }
             return false;
         }

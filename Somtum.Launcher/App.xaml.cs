@@ -34,6 +34,10 @@ namespace Somtum.Launcher
                 // In use: the next start clears it.
             }
 
+            // Files an update had to move aside because they were in use.
+            Zip.CleanMovedAside(Paths.Legacy);
+            Zip.CleanMovedAside(Paths.Lazer);
+
             new MainWindow().Show();
         }
 
