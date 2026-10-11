@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# Somtum Launcher for Linux: plays somtum.fun's clients.
+#
+#   somtum                      a menu (in a terminal, or with zenity from the desktop)
+#   somtum lazer                TumThai: installs or updates its AppImage, then starts it
+#   somtum stable [--no-patcher]
+#                               your osu!(stable) through osu-winello, with our anti-cheat (pkms) and,
+#                               unless --no-patcher, the Relax/Autopilot patcher
+#   somtum legacy [BUILD]       a patched 2008-2015 build (downloaded the first time); no BUILD: the last one
+#   somtum legacy --list        the builds
+#   somtum update               updates this launcher
+#   somtum install              puts somtum in ~/.local/bin and adds it (and TumThai) to your app menu
+#   somtum --version
+#
+# Everything comes from dl.blueskychan.dev/manifest.json, the list the website's download page uses too.
+# Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
+#
+# somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+VERSION = '1.0.0'
+MANIFEST_URL = 'https://dl.blueskychan.dev/manifest.json'
+DOWNLOAD_PAGE = 'https://osu.blueskychan.dev/home/download'
+DISCORD = 'https://discord.gg/U6Ztb3mRyz'
+WINELLO = 'https://github.com/NelloKudo/osu-winello'
+
+DATA_HOME = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
+ROOT = os.path.join(DATA_HOME, 'somtum')
+SETTINGS = os.path.join(ROOT, 'settings.json')
+MANIFEST_CACHE = os.path.join(ROOT, 'manifest.json')
+LAZER_DIR = os.path.join(ROOT, 'lazer')
+STABLE_DIR = os.path.join(ROOT, 'stable')
+LEGACY_DIR = os.path.join(ROOT, 'legacy')
+DOWNLOADS = os.path.join(ROOT, 'downloads')
+CACHE_SECONDS = 30 * 60
+
+
+class Failure(Exception):
+    """Something the player should read (shown as it is, without a traceback)."""
+
+
+# ── Output: a terminal, or zenity when started from the app menu ──────────────────────────────
+
+GUI = not sys.stdin.isatty() and shutil.which('zenity') is not None and bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def tell(text, error=False):
+    """A message the player must see, also when there's no terminal."""
+    say(text)
+    if GUI:
+        subprocess.run(['zenity', '--error' if error else '--info', '--title=Somtum Launcher', '--no-wrap', f'--text={text}'], check=False)
+
+
+class Progress:
+    """A download's progress: a bar in the terminal, or zenity's progress window."""
+
+    def __init__(self, title):
+        self.title = title
+        self.started = time.monotonic()
+        self.last = 0
+        self.zenity = None
+        if GUI:
+            self.zenity = subprocess.Popen(['zenity', '--progress', '--title=Somtum Launcher', f'--text={title}', '--auto-close', '--width=420'],
+                                           stdin=subprocess.PIPE, text=True)
+
+    def update(self, done, total):
+        now = time.monotonic()
+        if now - self.last < 0.2 and done != total:
+            return
+        self.last = now
+        speed = done / max(0.001, now - self.started)
+        line = f'{done / 1048576:.0f} of {total / 1048576:.0f} MB · {speed / 1048576:.1f} MB/s' if total else f'{done / 1048576:.0f} MB'
+        if total and speed > 0:
+            left = int((total - done) / speed)
+            line += f' · {left // 60}:{left % 60:02d} left'
+        percent = int(done * 100 / total) if total else 0
+        if self.zenity:
+            try:
+                self.zenity.stdin.write(f'{percent}\n# {self.title}\\n{line}\n')
+                self.zenity.stdin.flush()
+            except BrokenPipeError:
+                raise Failure('Cancelled.')
+            if self.zenity.poll() is not None and percent < 100:
+                raise Failure('Cancelled.')
+        else:
+            sys.stdout.write(f'\r  {percent:3d}% · {line}     ')
+            sys.stdout.flush()
+
+    def close(self):
+        if self.zenity:
+            try:
+                self.zenity.stdin.write('100\n')
+                self.zenity.stdin.close()
+            except BrokenPipeError:
+                pass
+            self.zenity.wait()
+        else:
+            sys.stdout.write('\n')
+
+
+# ── Settings and the download list ────────────────────────────────────────────────────────────
+
+def load_settings():
+    try:
+        with open(SETTINGS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(settings):
+    os.makedirs(ROOT, exist_ok=True)
+    with open(SETTINGS + '.tmp', 'w') as f:
+        json.dump(settings, f, indent=2)
+    os.replace(SETTINGS + '.tmp', SETTINGS)
+
+
+def request(url):
+    return urllib.request.Request(url, headers={'User-Agent': f'SomtumLauncher-Linux/{VERSION}'})
+
+
+def manifest(force=False):
+    """The list: the saved copy while it's under 30 minutes old, else a fresh one, else the saved one."""
+    try:
+        fresh = time.time() - os.path.getmtime(MANIFEST_CACHE) < CACHE_SECONDS
+    except OSError:
+        fresh = False
+    if fresh and not force:
+        with open(MANIFEST_CACHE) as f:
+            return json.load(f)
+    try:
+        with urllib.request.urlopen(request(MANIFEST_URL), timeout=20) as response:
+            data = response.read()
+        result = json.loads(data)
+        os.makedirs(ROOT, exist_ok=True)
+        with open(MANIFEST_CACHE, 'wb') as f:
+            f.write(data)
+        return result
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        try:
+            with open(MANIFEST_CACHE) as f:
+                say(f"Can't reach dl.blueskychan.dev ({e}); using the saved list.")
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+
+def download(url, size, destination, title):
+    """Downloads through a .part file and checks the size the list gives."""
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    part = destination + '.part'
+    progress = Progress(title)
+    say(title)
+    try:
+        with urllib.request.urlopen(request(url), timeout=60) as response, open(part, 'wb') as out:
+            total = int(response.headers.get('Content-Length') or size or 0)
+            done = 0
+            while True:
+                chunk = response.read(1 << 16)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                progress.update(done, total)
+    except urllib.error.URLError as e:
+        raise Failure(f"The download failed ({e.reason}). Check your connection and try again.")
+    finally:
+        progress.close()
+    if size and os.path.getsize(part) != size:
+        os.remove(part)
+        raise Failure('The download was incomplete. Please try again.')
+    os.replace(part, destination)
+
+
+def start(command, cwd=None, env=None):
+    """Starts a game on its own, so closing the launcher (or its terminal) doesn't close it."""
+    subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ── TumThai ───────────────────────────────────────────────────────────────────────────────────
+
+def lazer(args):
+    settings = load_settings()
+    appimage = os.path.join(LAZER_DIR, 'TumThai.AppImage')
+    data = manifest()
+    release = (data or {}).get('lazer') or {}
+    build = release.get('linux_x64')
+
+    # The AppImage doesn't update itself: the launcher keeps it on the list's version.
+    if build and (not os.path.exists(appimage) or settings.get('lazer_version') != release.get('version')):
+        download(build['url'], build.get('size'), appimage, f"Downloading TumThai {release.get('version', '')}...")
+        os.chmod(appimage, os.stat(appimage).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        settings['lazer_version'] = release.get('version')
+        save_settings(settings)
+    elif not os.path.exists(appimage):
+        raise Failure("Can't reach dl.blueskychan.dev to download TumThai. Check your connection and try again.")
+
+    say('Starting TumThai...')
+    env = dict(os.environ)
+    # Tells TumThai its updates come from elsewhere (this launcher), so it doesn't look for its own.
+    env['OSU_EXTERNAL_UPDATE_PROVIDER'] = 'somtum-launcher'
+    start([appimage], cwd=LAZER_DIR, env=env)
+
+
+# ── osu!(stable), through osu-winello ─────────────────────────────────────────────────────────
+
+def osu_wine():
+    found = shutil.which('osu-wine') or (os.path.expanduser('~/.local/bin/osu-wine') if os.path.exists(os.path.expanduser('~/.local/bin/osu-wine')) else None)
+    if not found:
+        raise Failure(
+            "osu!(stable) on Linux needs osu-winello, which installs osu! with a Wine made for it.\n"
+            f"Install it first ({WINELLO}):\n\n"
+            "  git clone https://github.com/NelloKudo/osu-winello.git\n"
+            "  cd osu-winello\n"
+            "  chmod +x ./osu-winello.sh\n"
+            "  ./osu-winello.sh\n\n"
+            "Then run this again.")
+    return found
+
+
+def osu_exe_winpath():
+    """Where osu-winello installed osu!, as Wine sees it (it saves this itself)."""
+    try:
+        with open(os.path.join(DATA_HOME, 'osuconfig', '.osu-exe-winepath')) as f:
+            path = f.read().strip()
+            if path:
+                return path
+    except OSError:
+        pass
+    raise Failure("osu-winello's osu! folder wasn't found. Start osu! once with osu-wine, then try again.")
+
+
+def winepath(path):
+    """A Linux path as Wine sees it (osu-winello maps / to Z:)."""
+    return 'Z:' + os.path.abspath(path).replace('/', '\\')
+
+
+def stable(args):
+    wine = osu_wine()
+    osu_exe = osu_exe_winpath()
+    settings = load_settings()
+    with_patcher = '--no-patcher' not in args
+
+    running = subprocess.run(['pgrep', '-f', r'osu!\.exe'], capture_output=True)
+    if running.returncode == 0:
+        raise Failure('osu! is already running. Close it, then try again.')
+
+    # The Somtum Patcher has pkms and its injector inside; it unpacks them next to itself when it starts,
+    # so starting it once (with a pid it refuses) gives us both.
+    data = manifest()
+    patcher = (data or {}).get('patcher') or {}
+    patcher_exe = os.path.join(STABLE_DIR, 'somtum-patcher.exe')
+    injector = os.path.join(STABLE_DIR, 'pkms_injector.exe')
+    if patcher.get('url') and (settings.get('patcher_version') != patcher.get('version') or not os.path.exists(patcher_exe)):
+        download(patcher['url'], patcher.get('size'), patcher_exe, 'Getting the latest anti-cheat and patcher...')
+        for name in ('pkms.dll', 'pkms_injector.exe'):
+            try:
+                os.remove(os.path.join(STABLE_DIR, name))
+            except OSError:
+                pass
+        settings['patcher_version'] = patcher.get('version')
+        save_settings(settings)
+    elif not os.path.exists(patcher_exe):
+        raise Failure("Can't reach dl.blueskychan.dev to get what stable needs. Check your connection and try again.")
+
+    if not os.path.exists(injector):
+        subprocess.run([wine, '--wine', winepath(patcher_exe), '--inject-only=0'], cwd=STABLE_DIR,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if not os.path.exists(injector):
+            raise Failure(f"Launch failed. Please try again, and if it keeps happening, ask on our Discord ({DISCORD}).")
+
+    say('Starting osu!...')
+    command = [wine, '--wine', winepath(injector), osu_exe]
+    if with_patcher:
+        command.append('--with-patcher')
+    result = subprocess.run(command, cwd=STABLE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    # Never say which part refused: one plain message and our Discord.
+    if result.returncode != 0:
+        raise Failure(f"Launch failed. Please try again, and if it keeps happening, ask on our Discord ({DISCORD}).")
+
+
+# ── Legacy (2008-2015) ────────────────────────────────────────────────────────────────────────
+
+def legacy_list(data):
+    return [b for b in (data or {}).get('legacy', []) if b.get('build')]
+
+
+def legacy_wine():
+    """Wine for the old builds: osu-winello's when there, else the system's."""
+    if shutil.which('osu-wine') or os.path.exists(os.path.expanduser('~/.local/bin/osu-wine')):
+        return [osu_wine(), '--wine']
+    if shutil.which('wine'):
+        return ['wine']
+    raise Failure(
+        "The legacy clients need Wine with .NET. The easiest way is osu-winello, which sets it up for osu!:\n"
+        f"{WINELLO}")
+
+
+def legacy(args):
+    settings = load_settings()
+    data = manifest()
+    builds = legacy_list(data)
+
+    if '--list' in args:
+        installed = settings.get('legacy_installed', {})
+        for b in builds:
+            mark = ' (installed)' if b['build'] in installed else ''
+            say(f"{b.get('year', '')}  {b['build']}{mark}  {b.get('note') or ''}")
+        return
+
+    name = next((a for a in args if not a.startswith('-')), None) or settings.get('last_legacy_build')
+    if not name:
+        name = pick_legacy(builds, None) if GUI or sys.stdin.isatty() else None
+        if not name:
+            raise Failure('Which build? See: somtum legacy --list')
+
+    entry = next((b for b in builds if b['build'].lower() == name.lower()), None)
+    folder = os.path.join(LEGACY_DIR, entry['build'] if entry else name)
+    exe = os.path.join(folder, 'osu!.exe')
+    installed = settings.setdefault('legacy_installed', {})
+
+    if entry and (not os.path.exists(exe) or installed.get(entry['build']) != entry['url']):
+        zip_path = os.path.join(DOWNLOADS, entry['build'] + '.zip')
+        download(entry['url'], entry.get('size'), zip_path, f"Downloading {entry['build']}...")
+        say(f"Unpacking {entry['build']}...")
+        # Over what's there: the game keeps songs, scores and settings in this folder.
+        with zipfile.ZipFile(zip_path) as z:
+            root = os.path.realpath(folder) + os.sep
+            for info in z.infolist():
+                target = os.path.realpath(os.path.join(folder, info.filename))
+                if not target.startswith(root):
+                    raise Failure('The download has a file outside its folder.')
+                if info.is_dir() or (info.file_size == 0 and '.' not in os.path.basename(info.filename)):
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with z.open(info) as src, open(target, 'wb') as dst:
+                    shutil.copyfileobj(src, dst)
+        os.remove(zip_path)
+        installed[entry['build']] = entry['url']
+    elif not os.path.exists(exe):
+        raise Failure(f"{name} isn't in the list of builds. See: somtum legacy --list")
+
+    settings['last_legacy_build'] = entry['build'] if entry else name
+    save_settings(settings)
+    say(f"Starting {settings['last_legacy_build']}...")
+    start(legacy_wine() + [winepath(exe)], cwd=folder)
+
+
+def pick_legacy(builds, last):
+    """Asks for a build; Enter (or nothing picked) is the last one played."""
+    if not builds:
+        return last
+    if GUI:
+        rows = []
+        for b in builds:
+            rows += [str(b.get('year', '')), b['build'], b.get('note') or '']
+        result = subprocess.run(['zenity', '--list', '--title=Somtum Launcher', '--text=Pick a build (2008-2015)',
+                                 '--column=Year', '--column=Build', '--column=Note', '--print-column=2',
+                                 '--width=760', '--height=520'] + rows, capture_output=True, text=True)
+        if result.returncode != 0:
+            return None  # cancelled
+        return result.stdout.strip() or last
+    for i, b in enumerate(builds, 1):
+        say(f"{i:3d}. {b.get('year', '')}  {b['build']}")
+    answer = input(f"Number or build{f' (Enter: {last})' if last else ''}: ").strip()
+    if answer.isdigit() and 1 <= int(answer) <= len(builds):
+        return builds[int(answer) - 1]['build']
+    return answer or last
+
+
+# ── The launcher itself ───────────────────────────────────────────────────────────────────────
+
+def update(args):
+    data = manifest(force=True)
+    release = ((data or {}).get('self') or {}).get('linux_x64') or {}
+    latest = release.get('version')
+    if not latest or not release.get('url'):
+        tell("Can't check for a new launcher right now.")
+        return
+    if tuple(int(x) for x in latest.split('.')) <= tuple(int(x) for x in VERSION.split('.')):
+        tell(f'Somtum Launcher {VERSION} is the latest.')
+        return
+    me = os.path.realpath(sys.argv[0])
+    download(release['url'], release.get('size'), me + '.new', f'Downloading Somtum Launcher {latest}...')
+    os.chmod(me + '.new', 0o755)
+    os.replace(me + '.new', me)
+    tell(f'Somtum Launcher is now {latest}.')
+
+
+def install(args):
+    bin_dir = os.path.expanduser('~/.local/bin')
+    os.makedirs(bin_dir, exist_ok=True)
+    target = os.path.join(bin_dir, 'somtum')
+    me = os.path.realpath(sys.argv[0])
+    if me != os.path.realpath(target):
+        shutil.copyfile(me, target)
+    os.chmod(target, 0o755)
+
+    apps = os.path.join(DATA_HOME, 'applications')
+    os.makedirs(apps, exist_ok=True)
+    entries = {
+        'somtum-launcher.desktop': ('Somtum Launcher', 'Play on somtum.fun: TumThai, osu!(stable) and the 2008-2015 clients', f'{target}'),
+        'somtum-tumthai.desktop': ('TumThai', "somtum.fun's lazer client", f'{target} lazer'),
+    }
+    # Without zenity the menu needs a terminal to show in.
+    terminal = 'false' if shutil.which('zenity') else 'true'
+    for file, (name, comment, command) in entries.items():
+        with open(os.path.join(apps, file), 'w') as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name}\nComment={comment}\nExec={command}\n"
+                    f"Icon=applications-games\nTerminal={terminal}\nCategories=Game;\n")
+    say(f'Installed: {target}, and "Somtum Launcher" and "TumThai" in your app menu.')
+    if bin_dir not in os.environ.get('PATH', '').split(os.pathsep):
+        say(f'Add {bin_dir} to your PATH to run "somtum" from a terminal.')
+
+
+def menu():
+    choices = [('lazer', 'TumThai (lazer)'), ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
+               ('stable-plain', 'osu!(stable), without the patcher'), ('legacy', 'Legacy client (2008-2015)'),
+               ('update', 'Update this launcher')]
+    if GUI:
+        rows = []
+        for key, label in choices:
+            rows += [key, label]
+        result = subprocess.run(['zenity', '--list', '--title=Somtum Launcher', f'--text=somtum.fun · launcher {VERSION}',
+                                 '--column=', '--column=Play', '--hide-column=1', '--print-column=1',
+                                 '--width=440', '--height=330'] + rows, capture_output=True, text=True)
+        choice = result.stdout.strip()
+    else:
+        say(f'Somtum Launcher {VERSION} · somtum.fun\n')
+        for i, (_, label) in enumerate(choices, 1):
+            say(f'  {i}. {label}')
+        answer = input('\nPlay: ').strip()
+        choice = choices[int(answer) - 1][0] if answer.isdigit() and 1 <= int(answer) <= len(choices) else ''
+    if choice == 'stable-plain':
+        return stable(['--no-patcher'])
+    if choice == 'legacy':
+        picked = pick_legacy(legacy_list(manifest()), load_settings().get('last_legacy_build'))
+        return legacy([picked]) if picked else None
+    if choice:
+        return COMMANDS[choice]([])
+
+
+COMMANDS = {'lazer': lazer, 'stable': stable, 'legacy': legacy, 'update': update, 'install': install}
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ('-h', '--help', 'help'):
+        # The comment at the top of this file is the help.
+        with open(os.path.realpath(sys.argv[0])) as f:
+            lines = f.read().split('\n')[1:]
+        say('\n'.join(l[2:] for l in lines[:lines.index('')] if l.startswith('#')))
+        return 0
+    if args and args[0] in ('-v', '--version'):
+        say(f'Somtum Launcher {VERSION}')
+        return 0
+    try:
+        if not args:
+            menu()
+        elif args[0] in COMMANDS:
+            COMMANDS[args[0]](args[1:])
+        else:
+            raise Failure(f'Unknown command "{args[0]}". Try: somtum --help')
+    except Failure as e:
+        tell(str(e), error=True)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        # Output piped into something that closed early (| head): not an error.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -25,6 +25,29 @@ the website's download page uses too:
 It keeps its files in `%LocalAppData%\somtum\` only, sends nothing anywhere except downloads from
 dl.blueskychan.dev, and doesn't start with Windows.
 
+## Linux
+
+`linux/somtum` is the Linux launcher: one Python 3 script (nothing to install besides Python).
+
+```sh
+curl -L https://dl.blueskychan.dev/launcher/somtum-linux-1.0.0 -o somtum
+python3 somtum install      # ~/.local/bin/somtum, and "Somtum Launcher" and "TumThai" in the app menu
+somtum                      # a menu (zenity from the app menu when it's installed)
+somtum lazer | somtum stable [--no-patcher] | somtum legacy [BUILD] | somtum legacy --list | somtum update
+```
+
+- **TumThai:** downloads the AppImage into `~/.local/share/somtum/lazer` and keeps it on the list's version (the
+  AppImage doesn't update itself).
+- **Stable:** needs [osu-winello](https://github.com/NelloKudo/osu-winello) (it installs osu! with a Wine made
+  for it). The launcher gets the Somtum Patcher from the list, has it unpack pkms and its injector
+  (`osu-wine --wine somtum-patcher.exe --inject-only=0`), then runs the injector in osu-winello's prefix.
+  **Not tested yet**: whether pkms and the patcher work under osu-winello's Wine.
+- **Legacy:** the patched builds in `~/.local/share/somtum/legacy/<build>`, run with osu-winello's Wine (or the
+  system's `wine`). Tested: b337 runs and loads its pkms under Wine 10.
+
+Release: bump `VERSION` in the script, copy it to `~/.cache/somtum-dist/launcher/somtum-linux`, set
+`LAUNCHER_LINUX_VERSION` in `publish.py` and run it (the manifest's `self.linux_x64`).
+
 ## Building
 
 ```sh
