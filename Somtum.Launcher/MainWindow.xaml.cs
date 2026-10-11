@@ -34,6 +34,7 @@ namespace Somtum.Launcher
             InitializeComponent();
             VersionText.Text = $"Somtum Launcher {App.Version.ToString(3)}";
             SettingsDataPath.Text = Paths.Root;
+            VersionText.Text += Paths.IsPortable ? " (portable)" : Installer.IsInstalledCopy ? string.Empty : " (not installed)";
             PatcherBox.IsChecked = settings.UsePatcher;
 
             switch (settings.LastTab)

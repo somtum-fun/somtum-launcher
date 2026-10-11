@@ -4,13 +4,20 @@ using System.IO;
 namespace Somtum.Launcher.Services
 {
     /// <summary>
-    /// Where the launcher keeps things: %LocalAppData%\somtum\ and nothing else (no files in osu!'s
-    /// folder, no registry). Local, not roaming: the clients are hundreds of MB.
+    /// Where the launcher keeps things: %LocalAppData%\somtum\ (local, not roaming: the clients are
+    /// hundreds of MB), or, for the portable launcher (a file named "portable" next to the exe), a
+    /// "data" folder next to it. Nothing in osu!'s folder.
     /// </summary>
     internal static class Paths
     {
-        public static readonly string Root =
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "somtum");
+        private static string ExeFolder => AppDomain.CurrentDomain.BaseDirectory;
+
+        /// <summary>The portable launcher: everything next to it, nothing in AppData.</summary>
+        public static bool IsPortable => File.Exists(Path.Combine(ExeFolder, "portable"));
+
+        public static readonly string Root = IsPortable
+            ? Path.Combine(ExeFolder, "data")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "somtum");
 
         public static string Settings => Path.Combine(Root, "settings.json");
         public static string ManifestCache => Path.Combine(Root, "manifest.json");

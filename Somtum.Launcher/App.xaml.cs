@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
@@ -15,6 +16,24 @@ namespace Somtum.Launcher
 
         private void OnStartup(object sender, StartupEventArgs e)
         {
+            // The installer is this program: SomtumLauncher-Setup.exe (or --install) installs, --uninstall
+            // (from Windows' installed apps) uninstalls.
+            if (e.Args.Contains("--uninstall"))
+            {
+                Installer.Uninstall();
+                Shutdown();
+                return;
+            }
+
+            if (Installer.ShouldInstall(e.Args))
+            {
+                Installer.Install();
+                Shutdown();
+                return;
+            }
+
+            Installer.RefreshVersion();
+
             // One launcher at a time: a second one would fight over the same downloads.
             singleInstance = new Mutex(true, @"Local\somtum-launcher", out var first);
             if (!first)
