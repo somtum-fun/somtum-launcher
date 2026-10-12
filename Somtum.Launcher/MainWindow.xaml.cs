@@ -131,7 +131,10 @@ namespace Somtum.Launcher
 
         private void OnPatcherToggle(object sender, RoutedEventArgs e)
         {
-            settings.WithPatcher = PatcherBox.IsChecked == true;
+            bool on = PatcherBox.IsChecked == true;
+            settings.WithPatcher = on;
+            // Keep PatcherMode in sync so a future upgrade to the tri-state UI reads something sensible.
+            settings.PatcherMode = on ? "stable" : "off";
             settings.Save();
         }
 
@@ -169,7 +172,7 @@ namespace Somtum.Launcher
             await Run(async token =>
             {
                 if (StableClient.NeedsUpdate(manifest, settings))
-                    SetStatus("Getting the latest anti-cheat and patcher...");
+                    SetStatus("Getting the latest patcher...");
                 await StableClient.PrepareAsync(manifest, settings, DownloadProgress(), token);
 
                 SetStatus("Starting osu!...");

@@ -337,7 +337,7 @@
                     <StackPanel x:Name="PageStable" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Heading}" Text="Stable"/>
                         <TextBlock Style="{StaticResource Subtle}"
-                                   Text="Your own osu!(stable), started on somtum.fun with our anti-cheat. Install osu! from its own website first."/>
+                                   Text="Your own osu!(stable), started on somtum.fun. Install osu! from its own website first."/>
                         <TextBlock x:Name="StablePath" Margin="0,22,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                         <TextBlock Margin="0,4,0,0">
                             <Hyperlink Click="OnPickOsu"><Run Text="Choose osu!.exe"/></Hyperlink>
@@ -345,7 +345,7 @@
                         <CheckBox x:Name="PatcherBox" Margin="0,18,0,0" Checked="OnPatcherToggle" Unchecked="OnPatcherToggle"
                                   Content="Relax and Autopilot patcher"/>
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="22,2,0,0"
-                                   Text="Adds its panel in the game (the wand icon) for Relax, Autopilot and the pp counter."/>
+                                   Text="Adds its panel in the game (the wand icon) for Relax, Autopilot and the pp counter. May crash osu! on certain builds."/>
                         <Button x:Name="StableButton" Style="{StaticResource PlayButton}" Content="Play" HorizontalAlignment="Left"
                                 Margin="0,20,0,0" Click="OnStable"/>
                     </StackPanel>

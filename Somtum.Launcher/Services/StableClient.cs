@@ -10,7 +10,7 @@ namespace Somtum.Launcher.Services
 {
     /// <summary>
     /// Modern osu!(stable), started the way Somtum Patcher starts it: pkms_injector.exe opens the player's
-    /// own osu!.exe on somtum.fun with pkms (the anti-cheat) attached, then loads the Relax/Autopilot
+    /// own osu!.exe on somtum.fun with pkms attached, then loads the Relax/Autopilot
     /// patcher when asked to (--with-patcher). The launcher doesn't carry pkms: it uses the Somtum Patcher
     /// from the download list (pkms and its injector are inside it), so pkms updates without a new
     /// launcher. The injector finds somtum-patcher.exe next to itself for the patcher step.

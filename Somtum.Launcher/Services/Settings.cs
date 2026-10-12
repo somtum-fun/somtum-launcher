@@ -12,8 +12,15 @@ namespace Somtum.Launcher.Services
         /// <summary>The player's own osu!.exe (modern stable). Never installed by us.</summary>
         [DataMember(Name = "osu_path")] public string OsuPath { get; set; }
 
-        /// <summary>Load the Relax/Autopilot patcher with stable (on by default, as the patcher does).</summary>
+        /// <summary>Legacy two-state toggle, kept for back-compat with pre-2026-10-12 launchers.
+        /// New installs read <see cref="PatcherMode"/>; existing installs with this set are migrated
+        /// on first load (null/true -> "stable", false -> "off").</summary>
         [DataMember(Name = "with_patcher")] public bool? WithPatcher { get; set; }
+
+        /// <summary>Which RX/AP track to launch stable with. "off", "stable", or "experimental".
+        /// Experimental is the "may break osu!" track — currently the same binary as stable, labeled
+        /// as its own track so users opt in to risky features once the experimental payload diverges.</summary>
+        [DataMember(Name = "patcher_mode")] public string PatcherMode { get; set; }
 
         /// <summary>The legacy build launched last, picked again next time.</summary>
         [DataMember(Name = "last_legacy_build")] public string LastLegacyBuild { get; set; }
@@ -27,7 +34,20 @@ namespace Somtum.Launcher.Services
         /// <summary>Each installed legacy build: the download it came from (a new one means an update).</summary>
         [DataMember(Name = "legacy_installed")] public Dictionary<string, string> LegacyInstalled { get; set; }
 
-        public bool UsePatcher => WithPatcher ?? true;
+        public bool UsePatcher => ResolvedPatcherMode != "off";
+
+        /// <summary>Current effective mode, honouring <see cref="PatcherMode"/> or falling back to
+        /// the legacy <see cref="WithPatcher"/> toggle.</summary>
+        public string ResolvedPatcherMode
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(PatcherMode)
+                    && (PatcherMode == "off" || PatcherMode == "stable" || PatcherMode == "experimental"))
+                    return PatcherMode;
+                return (WithPatcher ?? true) ? "stable" : "off";
+            }
+        }
 
         public static Settings Load()
         {
