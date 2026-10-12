@@ -31,6 +31,11 @@ namespace Somtum.Launcher.Services
         /// <summary>The Somtum Patcher version unpacked in stable\.</summary>
         [DataMember(Name = "patcher_version")] public string PatcherVersion { get; set; }
 
+        /// <summary>Set once the player has acknowledged the stable first-launch primer (the one
+        /// that tells them to tick Remember username/password and relaunch so osu! auto-logs in,
+        /// which lets the "Client verified" toast arrive in order after the welcome notice).</summary>
+        [DataMember(Name = "stable_first_launch_done")] public bool StableFirstLaunchDone { get; set; }
+
         /// <summary>Each installed legacy build: the download it came from (a new one means an update).</summary>
         [DataMember(Name = "legacy_installed")] public Dictionary<string, string> LegacyInstalled { get; set; }
 

@@ -61,9 +61,9 @@ namespace Somtum.Launcher
             manifest = loaded.Manifest;
 
             if (manifest == null)
-                SetStatus("Can't reach dl.blueskychan.dev. You can still play what's already installed.", true);
+                SetStatus("Can't reach the update server. You can still play what's already installed.", true);
             else if (loaded.CachedAt is DateTime cachedAt)
-                SetStatus($"Can't reach dl.blueskychan.dev: using the list from {cachedAt.ToLocalTime():d MMM, HH:mm}.", true);
+                SetStatus($"Can't reach the update server: using the list from {cachedAt.ToLocalTime():d MMM, HH:mm}.", true);
             else
                 SetStatus("");
 
@@ -211,7 +211,7 @@ namespace Somtum.Launcher
             var item = SelectedLegacy;
             if (item == null)
             {
-                LegacyNote.Text = manifest == null ? "The list of builds will show once dl.blueskychan.dev can be reached." : "";
+                LegacyNote.Text = manifest == null ? "The list of builds will show once the update server can be reached." : "";
                 LegacyState.Text = "";
                 LegacyButton.IsEnabled = false;
                 LegacyFolderButton.IsEnabled = false;

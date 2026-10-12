@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 APP_ID = 'fun.somtum.Launcher'
 MANIFEST_URL = 'https://dl.blueskychan.dev/manifest.json'
 WEBSITE = 'https://osu.blueskychan.dev'
@@ -355,12 +355,10 @@ def stable(args):
     if running.returncode == 0:
         raise Failure('osu! is already running. Close it, then try again.')
 
-    # The Somtum Patcher has pkms and its injector inside; it unpacks them next to itself when it starts,
-    # so starting it once (with a pid it refuses) gives us both.
+    # The Somtum Patcher has pkms and its injector inside; it unpacks them next to itself when it starts.
     data = manifest()
     patcher = (data or {}).get('patcher') or {}
     patcher_exe = os.path.join(STABLE_DIR, 'somtum-patcher.exe')
-    injector = os.path.join(STABLE_DIR, 'pkms_injector.exe')
     if patcher.get('url') and (settings.get('patcher_version') != patcher.get('version') or not os.path.exists(patcher_exe)):
         download(patcher['url'], patcher.get('size'), patcher_exe, 'Getting the latest anti-cheat and patcher...')
         for name in ('pkms.dll', 'pkms_injector.exe'):
@@ -369,14 +367,13 @@ def stable(args):
     elif not os.path.exists(patcher_exe):
         raise Failure("Can't reach dl.blueskychan.dev to get what stable needs. Check your connection and try again.")
 
-    if not os.path.exists(injector):
-        subprocess.run([wine, '--wine', winepath(patcher_exe), '--inject-only=0'], cwd=STABLE_DIR,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        if not os.path.exists(injector):
-            raise Failure(f"Launch failed. Please try again, and if it keeps happening, ask on our Discord ({DISCORD}).")
-
     say('Starting osu!...')
-    command = [wine, '--wine', winepath(injector), osu_exe]
+    # Wine route: the native pkms_injector.exe does CreateRemoteThread → LoadLibraryW which
+    # deadlocks against osu!'s loader on Wine. Route through somtum-patcher.exe's
+    # --launch-and-inject headless mode instead — it starts osu!, HoLLy-injects the managed
+    # patcher runtime, and the runtime LoadLibrary's pkms in-process. Same path the Windows
+    # Launcher uses when IsWine() is true.
+    command = [wine, '--wine', winepath(patcher_exe), f'--launch-and-inject={osu_exe}']
     if with_patcher:
         command.append('--with-patcher')
     result = subprocess.run(command, cwd=STABLE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

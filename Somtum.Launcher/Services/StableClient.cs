@@ -95,7 +95,7 @@ namespace Somtum.Launcher.Services
             }
             else if (!File.Exists(PatcherPath))
             {
-                throw new InvalidOperationException("Can't reach dl.blueskychan.dev to get what stable needs. Check your connection and try again.");
+                throw new InvalidOperationException("Can't reach the update server to get what stable needs. Check your connection and try again.");
             }
             else if (!File.Exists(InjectorPath))
             {
