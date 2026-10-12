@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
@@ -121,10 +122,40 @@ namespace Somtum.Launcher.Services
             }
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        /// <summary>True under Wine. Native CreateRemoteThread → LoadLibraryW (pkms_injector's
+        /// mechanism) deadlocks against osu!'s loader on Wine, so on Wine we route the launch
+        /// through somtum-patcher.exe instead, which has a --launch-and-inject headless mode
+        /// that HoLLy-injects the managed runtime (and the runtime LoadLibrary's pkms in-process).</summary>
+        private static bool IsWine()
+        {
+            try
+            {
+                var h = GetModuleHandle("ntdll.dll");
+                return h != IntPtr.Zero && GetProcAddress(h, "wine_get_version") != IntPtr.Zero;
+            }
+            catch { return false; }
+        }
+
         /// <summary>Starts osu! through the injector and waits until it has attached (it exits then).</summary>
         public static async Task LaunchAsync(string osuPath, bool withPatcher)
         {
-            var start = new ProcessStartInfo(InjectorPath)
+            // Wine goes through somtum-patcher.exe --launch-and-inject instead of pkms_injector.exe;
+            // Windows keeps the fast native-injector path.
+            var useWinePath = IsWine();
+            var start = useWinePath
+                ? new ProcessStartInfo(PatcherPath)
+                {
+                    Arguments = $"--launch-and-inject=\"{osuPath}\"" + (withPatcher ? " --with-patcher" : ""),
+                    WorkingDirectory = Paths.Stable,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }
+                : new ProcessStartInfo(InjectorPath)
             {
                 Arguments = $"\"{osuPath}\"" + (withPatcher ? " --with-patcher" : ""),
                 WorkingDirectory = Paths.Stable,
