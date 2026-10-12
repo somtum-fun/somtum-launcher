@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.1.2'
+VERSION = '1.0.0'
 APP_ID = 'fun.somtum.Launcher'
 MANIFEST_URL = 'https://dl.somtum.fun/manifest.json'
 WEBSITE = 'https://osu.somtum.fun'

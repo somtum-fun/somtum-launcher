@@ -8,7 +8,7 @@
     <RootNamespace>Somtum.Launcher</RootNamespace>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.3.0</Version>
+    <Version>1.0.0</Version>
     <Product>Somtum Launcher</Product>
     <Company>somtum.fun</Company>
     <Copyright>Copyright (c) 2026 blueskychan-dev, somtum.fun &amp; sundeiii</Copyright>
