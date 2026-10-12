@@ -138,7 +138,7 @@ namespace Somtum.Launcher.Services
                 key.SetValue("DisplayIcon", InstalledExe);
                 key.SetValue("InstallLocation", InstallFolder);
                 key.SetValue("UninstallString", $"\"{InstalledExe}\" --uninstall");
-                key.SetValue("URLInfoAbout", "https://osu.blueskychan.dev/home/download");
+                key.SetValue("URLInfoAbout", "https://osu.somtum.fun/home/download");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 key.SetValue("EstimatedSize", (int)(new FileInfo(InstalledExe).Length / 1024), RegistryValueKind.DWord);

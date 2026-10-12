@@ -385,11 +385,11 @@
 
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,16,0,2" Text="SOMTUM.FUN"/>
                         <TextBlock>
-                            <Hyperlink NavigateUri="https://osu.blueskychan.dev" RequestNavigate="OnLink"><Run Text="Website"/></Hyperlink>
+                            <Hyperlink NavigateUri="https://osu.somtum.fun" RequestNavigate="OnLink"><Run Text="Website"/></Hyperlink>
                             <Run Text="  ·  "/>
                             <Hyperlink NavigateUri="https://discord.gg/U6Ztb3mRyz" RequestNavigate="OnLink"><Run Text="Discord"/></Hyperlink>
                             <Run Text="  ·  "/>
-                            <Hyperlink NavigateUri="https://osu.blueskychan.dev/wiki/Help_centre" RequestNavigate="OnLink"><Run Text="Help"/></Hyperlink>
+                            <Hyperlink NavigateUri="https://osu.somtum.fun/wiki/Help_centre" RequestNavigate="OnLink"><Run Text="Help"/></Hyperlink>
                         </TextBlock>
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,14,0,0"
                                    Text="somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd."/>

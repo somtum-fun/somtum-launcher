@@ -13,7 +13,7 @@
 #   somtum install              puts somtum in ~/.local/bin and adds it (and TumThai) to your app menu
 #   somtum --version
 #
-# Everything comes from dl.blueskychan.dev/manifest.json, the list the website's download page uses too.
+# Everything comes from dl.somtum.fun/manifest.json, the list the website's download page uses too.
 # Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
 #
 # somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.
@@ -31,12 +31,12 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 APP_ID = 'fun.somtum.Launcher'
-MANIFEST_URL = 'https://dl.blueskychan.dev/manifest.json'
-WEBSITE = 'https://osu.blueskychan.dev'
-DOWNLOAD_PAGE = 'https://osu.blueskychan.dev/home/download'
-HELP = 'https://osu.blueskychan.dev/wiki/Help_centre'
+MANIFEST_URL = 'https://dl.somtum.fun/manifest.json'
+WEBSITE = 'https://osu.somtum.fun'
+DOWNLOAD_PAGE = 'https://osu.somtum.fun/home/download'
+HELP = 'https://osu.somtum.fun/wiki/Help_centre'
 DISCORD = 'https://discord.gg/U6Ztb3mRyz'
 WINELLO = 'https://github.com/NelloKudo/osu-winello'
 
@@ -207,7 +207,7 @@ def manifest(force=False):
     except (urllib.error.URLError, OSError, ValueError) as e:
         try:
             with open(MANIFEST_CACHE) as f:
-                say(f"Can't reach dl.blueskychan.dev ({e}); using the saved list.")
+                say(f"Can't reach dl.somtum.fun ({e}); using the saved list.")
                 return json.load(f)
         except (OSError, ValueError):
             return None
@@ -289,7 +289,7 @@ def lazer(args):
         os.chmod(LAZER_APPIMAGE, os.stat(LAZER_APPIMAGE).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         change_settings(lazer_version=latest)
     elif have is None:
-        raise Failure("Can't reach dl.blueskychan.dev to download TumThai. Check your connection and try again.")
+        raise Failure("Can't reach dl.somtum.fun to download TumThai. Check your connection and try again.")
 
     say('Starting TumThai...')
     env = dict(os.environ)
@@ -365,7 +365,7 @@ def stable(args):
             remove(os.path.join(STABLE_DIR, name))
         change_settings(patcher_version=patcher.get('version'))
     elif not os.path.exists(patcher_exe):
-        raise Failure("Can't reach dl.blueskychan.dev to get what stable needs. Check your connection and try again.")
+        raise Failure("Can't reach dl.somtum.fun to get what stable needs. Check your connection and try again.")
 
     say('Starting osu!...')
     # Wine route: the native pkms_injector.exe does CreateRemoteThread → LoadLibraryW which
@@ -1156,7 +1156,7 @@ class LauncherWindow:
             self.update_button.set_visible(True)
         if not self.busy:
             if data is None:
-                self.set_status("Can't reach dl.blueskychan.dev. Check your connection.", error=True)
+                self.set_status("Can't reach dl.somtum.fun. Check your connection.", error=True)
             else:
                 self.set_status('Up to date.' if force else '')
         self.refresh()

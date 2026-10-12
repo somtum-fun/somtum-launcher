@@ -50,6 +50,41 @@ namespace Somtum.Launcher
         {
             RefreshAll();
             await LoadManifestAsync(false);
+            await MaybeSelfUpdateAsync();
+        }
+
+        /// <summary>
+        /// If the manifest says a newer launcher is out, download and apply it right away instead
+        /// of waiting for the player to notice the "Update to X.Y.Z" button in the corner. The
+        /// manual button stays (it's still useful when auto-update fails or the player dismissed
+        /// the first attempt). The game-side components (TumThai, Patcher+pkms, legacy clients)
+        /// already self-check on their own: TumThai has Velopack, Patcher is re-downloaded by
+        /// StableClient.PrepareAsync when its manifest version differs from the saved one on
+        /// every Play, legacy clients get a per-build state in the list. So the one thing that
+        /// isn't automatic without this is the launcher itself — exactly the entry point that
+        /// needs to be current to keep every other check honest.
+        /// </summary>
+        private async Task MaybeSelfUpdateAsync()
+        {
+            if (manifest == null || !SelfUpdater.IsAvailable(manifest))
+                return;
+            var latest = SelfUpdater.Latest(manifest);
+            await Run(async token =>
+            {
+                SetStatus($"Updating the launcher to {latest.ToString(3)}...");
+                try
+                {
+                    await SelfUpdater.UpdateAsync(manifest, DownloadProgress(), token);
+                    SetStatus("Restarting...");
+                    Application.Current.Shutdown();
+                }
+                catch
+                {
+                    // Keep the player in a usable state: the manual "Update" button is still
+                    // visible so they can retry. The next launch will try again anyway.
+                    SetStatus("Couldn't auto-update the launcher. Press the Update button to try again.", true);
+                }
+            });
         }
 
         // ── The download list ───────────────────────────────────────────────────────────────

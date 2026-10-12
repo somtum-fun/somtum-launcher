@@ -49,13 +49,13 @@ namespace Somtum.Launcher.Services
     }
 
     /// <summary>
-    /// dl.blueskychan.dev/manifest.json: every download and its version (written by publish.py; the
+    /// dl.somtum.fun/manifest.json: every download and its version (written by publish.py; the
     /// website's download page reads it too). Only the parts the launcher uses are read.
     /// </summary>
     [DataContract]
     internal sealed class Manifest
     {
-        public const string Url = "https://dl.blueskychan.dev/manifest.json";
+        public const string Url = "https://dl.somtum.fun/manifest.json";
 
         /// <summary>The launcher itself (self-update).</summary>
         [DataMember(Name = "self")] public SelfRelease Self { get; set; }

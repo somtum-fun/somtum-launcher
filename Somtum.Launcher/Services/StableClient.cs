@@ -144,6 +144,29 @@ namespace Somtum.Launcher.Services
         /// <summary>Starts osu! through the injector and waits until it has attached (it exits then).</summary>
         public static async Task LaunchAsync(string osuPath, bool withPatcher)
         {
+            // osu!stable writes a `.require_update` marker next to osu!.exe when it decides the
+            // install needs ppy's updater to run on the next launch — triggered by a corrupt file,
+            // a changed file hash, or a stream switch (cuttingedge → stable). If we hand that
+            // install to the patcher as-is, osu! downloads an unexpected update from ppy's CDN,
+            // our in-folder patched state is clobbered, and the player may end up on a build we
+            // don't support or without pkms.dll next to osu!.exe at all. Delete the marker before
+            // we spawn anything so osu! stays on the build/files we prepared.
+            try
+            {
+                var osuDir = Path.GetDirectoryName(osuPath);
+                if (!string.IsNullOrEmpty(osuDir))
+                {
+                    var marker = Path.Combine(osuDir, ".require_update");
+                    if (File.Exists(marker))
+                        File.Delete(marker);
+                }
+            }
+            catch
+            {
+                // Non-fatal: if the marker is locked (osu! currently open, antivirus) we press on;
+                // osu!'s updater won't take exclusive action with the file still open anyway.
+            }
+
             // Wine goes through somtum-patcher.exe --launch-and-inject instead of pkms_injector.exe;
             // Windows keeps the fast native-injector path.
             var useWinePath = IsWine();
