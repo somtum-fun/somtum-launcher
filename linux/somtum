@@ -33,16 +33,26 @@ import urllib.request
 import zipfile
 
 VERSION = '1.0.0'
-APP_ID = 'fun.somtum.Launcher'
-MANIFEST_URL = 'https://dl.somtum.fun/manifest.json'
-WEBSITE = 'https://osu.somtum.fun'
-DOWNLOAD_PAGE = 'https://osu.somtum.fun/home/download'
-HELP = 'https://osu.somtum.fun/wiki/Help_centre'
+# Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
+# server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
+# installed side by side. The download publisher writes the dev copy with this line changed.
+SERVER = 'somtum'
+if SERVER == 'dev':
+    SERVER_NAME, APP_NAME, LAZER_NAME, DATA_NAME = 'blueskychan.dev', 'Somtum Launcher Dev', 'TumThai Dev', 'somtum-dev'
+    APP_ID, LAZER_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.LauncherDev', 'fun.somtum.TumThaiDev', 'somtum-launcher-dev', 'tumthai-dev'
+else:
+    SERVER_NAME, APP_NAME, LAZER_NAME, DATA_NAME = 'somtum.fun', 'Somtum Launcher', 'TumThai', 'somtum'
+    APP_ID, LAZER_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.Launcher', 'fun.somtum.TumThai', 'somtum-launcher', 'tumthai'
+DL_HOST = f'dl.{SERVER_NAME}'
+MANIFEST_URL = f'https://{DL_HOST}/manifest.json'
+WEBSITE = f'https://osu.{SERVER_NAME}'
+DOWNLOAD_PAGE = f'{WEBSITE}/home/download'
+HELP = f'{WEBSITE}/wiki/Help_centre'
 DISCORD = 'https://discord.gg/U6Ztb3mRyz'
 WINELLO = 'https://github.com/NelloKudo/osu-winello'
 
 DATA_HOME = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
-ROOT = os.path.join(DATA_HOME, 'somtum')
+ROOT = os.path.join(DATA_HOME, DATA_NAME)
 SETTINGS = os.path.join(ROOT, 'settings.json')
 MANIFEST_CACHE = os.path.join(ROOT, 'manifest.json')
 LAZER_DIR = os.path.join(ROOT, 'lazer')
@@ -51,7 +61,7 @@ STABLE_DIR = os.path.join(ROOT, 'stable')
 LEGACY_DIR = os.path.join(ROOT, 'legacy')
 DOWNLOADS = os.path.join(ROOT, 'downloads')
 BIN_DIR = os.path.expanduser('~/.local/bin')
-INSTALLED = os.path.join(BIN_DIR, 'somtum')
+INSTALLED = os.path.join(BIN_DIR, DATA_NAME)
 APPS_DIR = os.path.join(DATA_HOME, 'applications')
 ICONS_DIR = os.path.join(DATA_HOME, 'icons', 'hicolor')
 CACHE_SECONDS = 30 * 60
@@ -93,7 +103,7 @@ def tell(text, error=False):
     if UI:
         return
     if ZENITY:
-        subprocess.run(['zenity', '--error' if error else '--info', '--title=Somtum Launcher', '--no-wrap', f'--text={text}'], check=False)
+        subprocess.run(['zenity', '--error' if error else '--info', f'--title={APP_NAME}', '--no-wrap', f'--text={text}'], check=False)
     elif not sys.stdin.isatty() and load_gtk():
         gtk_message(text, error)
 
@@ -109,7 +119,7 @@ class Progress:
         if UI:
             UI.post_progress(title, 0.0, '')
         elif ZENITY:
-            self.zenity = subprocess.Popen(['zenity', '--progress', '--title=Somtum Launcher', f'--text={title}', '--auto-close', '--width=420'],
+            self.zenity = subprocess.Popen(['zenity', '--progress', f'--title={APP_NAME}', f'--text={title}', '--auto-close', '--width=420'],
                                            stdin=subprocess.PIPE, text=True)
 
     def update(self, done, total):
@@ -208,7 +218,7 @@ def manifest(force=False):
     except (urllib.error.URLError, OSError, ValueError) as e:
         try:
             with open(MANIFEST_CACHE) as f:
-                say(f"Can't reach dl.somtum.fun ({e}); using the saved list.")
+                say(f"Can't reach {DL_HOST} ({e}); using the saved list.")
                 return json.load(f)
         except (OSError, ValueError):
             return None
@@ -288,18 +298,18 @@ def lazer(args):
 
     # The AppImage doesn't update itself: the launcher keeps it on the list's version.
     if lazer_needs_download(data, settings):
-        download(build['url'], build.get('size'), LAZER_APPIMAGE, f"Downloading TumThai {latest or ''}...")
+        download(build['url'], build.get('size'), LAZER_APPIMAGE, f"Downloading {LAZER_NAME} {latest or ''}...")
         os.chmod(LAZER_APPIMAGE, os.stat(LAZER_APPIMAGE).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         change_settings(lazer_version=latest)
     elif have is None:
-        raise Failure("Can't reach dl.somtum.fun to download TumThai. Check your connection and try again.")
+        raise Failure(f"Can't reach {DL_HOST} to download {LAZER_NAME}. Check your connection and try again.")
 
-    say('Starting TumThai...')
+    say(f'Starting {LAZER_NAME}...')
     env = dict(os.environ)
     # Tells TumThai its updates come from elsewhere (this launcher), so it doesn't look for its own.
     env['OSU_EXTERNAL_UPDATE_PROVIDER'] = 'somtum-launcher'
     start([LAZER_APPIMAGE], cwd=LAZER_DIR, env=env)
-    return 'TumThai started.'
+    return f'{LAZER_NAME} started.'
 
 
 # ── osu!(stable), through osu-winello ─────────────────────────────────────────────────────────
@@ -368,7 +378,7 @@ def stable(args):
             remove(os.path.join(STABLE_DIR, name))
         change_settings(patcher_version=patcher.get('version'))
     elif not os.path.exists(patcher_exe):
-        raise Failure("Can't reach dl.somtum.fun to get what stable needs. Check your connection and try again.")
+        raise Failure(f"Can't reach {DL_HOST} to get what stable needs. Check your connection and try again.")
 
     say('Starting osu!...')
     # Wine route: the native pkms_injector.exe does CreateRemoteThread → LoadLibraryW which
@@ -490,7 +500,7 @@ def pick_legacy(builds, last):
         rows = []
         for b in builds:
             rows += [str(b.get('year', '')), b['build'], b.get('note') or '']
-        result = subprocess.run(['zenity', '--list', '--title=Somtum Launcher', '--text=Pick a build (2008-2015)',
+        result = subprocess.run(['zenity', '--list', f'--title={APP_NAME}', '--text=Pick a build (2008-2015)',
                                  '--column=Year', '--column=Build', '--column=Note', '--print-column=2',
                                  '--width=760', '--height=520'] + rows, capture_output=True, text=True)
         if result.returncode != 0:
@@ -525,16 +535,16 @@ def update(args):
         tell("Can't check for a new launcher right now.")
         return None
     if not latest_launcher(data):
-        tell(f'Somtum Launcher {VERSION} is the latest.')
+        tell(f'{APP_NAME} {VERSION} is the latest.')
         return None
     latest = release['version']
     path = me()
-    download(release['url'], release.get('size'), path + '.new', f'Downloading Somtum Launcher {latest}...')
+    download(release['url'], release.get('size'), path + '.new', f'Downloading {APP_NAME} {latest}...')
     os.chmod(path + '.new', 0o755)
     os.replace(path + '.new', path)
     # The new version brings its own icons and app menu entries: let it put them in place now.
     subprocess.run([sys.executable, path, 'refresh-install'], stdin=subprocess.DEVNULL, check=False)
-    tell(f'Somtum Launcher is now {latest}.')
+    tell(f'{APP_NAME} is now {latest}.')
     return latest
 
 
@@ -544,11 +554,11 @@ def asset(name):
 
 def write_icons(base=ICONS_DIR):
     """somtum-launcher.png and tumthai.png at 48, 128 and 256 into an icon theme folder (hicolor)."""
-    for icon in ('somtum-launcher', 'tumthai'):
+    for icon, image in ((ICON_LAUNCHER, 'somtum-launcher'), (ICON_LAZER, 'tumthai')):
         for size in (48, 128, 256):
             folder = os.path.join(base, f'{size}x{size}', 'apps')
             os.makedirs(folder, exist_ok=True)
-            data = asset(f'{icon}-{size}')
+            data = asset(f'{image}-{size}')
             target = os.path.join(folder, icon + '.png')
             try:
                 with open(target, 'rb') as f:
@@ -571,19 +581,19 @@ def desktop_files(target, terminal):
     marker = f'X-Somtum-Launcher-Version={VERSION}\n'
     return {
         f'{APP_ID}.desktop': (
-            "[Desktop Entry]\nType=Application\nName=Somtum Launcher\n"
-            "Comment=Play on somtum.fun: TumThai, osu!(stable) and the 2008-2015 clients\n"
-            f"Exec={exec_path}\nIcon=somtum-launcher\nTerminal={terminal}\nCategories=Game;\n"
+            f"[Desktop Entry]\nType=Application\nName={APP_NAME}\n"
+            f"Comment=Play on {SERVER_NAME}: {LAZER_NAME}, osu!(stable) and the 2008-2015 clients\n"
+            f"Exec={exec_path}\nIcon={ICON_LAUNCHER}\nTerminal={terminal}\nCategories=Game;\n"
             f"Keywords=osu;somtum;tumthai;rhythm;\nStartupNotify=true\nStartupWMClass={APP_ID}\n" + marker),
-        'fun.somtum.TumThai.desktop': (
-            "[Desktop Entry]\nType=Application\nName=TumThai\nComment=somtum.fun's lazer client\n"
-            f"Exec={exec_path} lazer\nIcon=tumthai\nTerminal={terminal}\nCategories=Game;\n"
+        f'{LAZER_ID}.desktop': (
+            f"[Desktop Entry]\nType=Application\nName={LAZER_NAME}\nComment={SERVER_NAME}'s lazer client\n"
+            f"Exec={exec_path} lazer\nIcon={ICON_LAZER}\nTerminal={terminal}\nCategories=Game;\n"
             "Keywords=osu;lazer;somtum;rhythm;\nStartupNotify=true\nStartupWMClass=tumthai\n" + marker),
     }
 
 
 # 1.0.0's app menu entries (with the generic joystick icon), replaced by the ones above.
-OLD_DESKTOP_FILES = ('somtum-launcher.desktop', 'somtum-tumthai.desktop')
+OLD_DESKTOP_FILES = ('somtum-launcher.desktop', 'somtum-tumthai.desktop') if SERVER != 'dev' else ()
 
 
 def menu_terminal(current=''):
@@ -627,9 +637,9 @@ def install(args):
         os.replace(INSTALLED + '.new', INSTALLED)
     os.chmod(INSTALLED, 0o755)
     write_menu_entries(INSTALLED)
-    say(f'Installed: {INSTALLED}, and "Somtum Launcher" and "TumThai" in your app menu.')
+    say(f'Installed: {INSTALLED}, and "{APP_NAME}" and "{LAZER_NAME}" in your app menu.')
     if BIN_DIR not in os.environ.get('PATH', '').split(os.pathsep):
-        say(f'Add {BIN_DIR} to your PATH to run "somtum" from a terminal.')
+        say(f'Add {BIN_DIR} to your PATH to run "{DATA_NAME}" from a terminal.')
     return 'Added to your app menu.'
 
 
@@ -644,7 +654,7 @@ def refresh_install(args=None):
         current = ''
     terminal = menu_terminal(current)
     icons = all(os.path.exists(os.path.join(ICONS_DIR, f'{s}x{s}', 'apps', f'{i}.png'))
-                for i in ('somtum-launcher', 'tumthai') for s in (48, 128, 256))
+                for i in (ICON_LAUNCHER, ICON_LAZER) for s in (48, 128, 256))
     if current == desktop_files(INSTALLED, terminal)[f'{APP_ID}.desktop'] and icons:
         return
     try:
@@ -654,19 +664,19 @@ def refresh_install(args=None):
 
 
 def menu():
-    choices = [('lazer', 'TumThai (lazer)'), ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
+    choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
                ('stable-plain', 'osu!(stable), without the patcher'), ('legacy', 'Legacy client (2008-2015)'),
                ('update', 'Update this launcher')]
     if ZENITY:
         rows = []
         for key, label in choices:
             rows += [key, label]
-        result = subprocess.run(['zenity', '--list', '--title=Somtum Launcher', f'--text=somtum.fun · launcher {VERSION}',
+        result = subprocess.run(['zenity', '--list', f'--title={APP_NAME}', f'--text={SERVER_NAME} · launcher {VERSION}',
                                  '--column=', '--column=Play', '--hide-column=1', '--print-column=1',
                                  '--width=440', '--height=330'] + rows, capture_output=True, text=True)
         choice = result.stdout.strip()
     else:
-        say(f'Somtum Launcher {VERSION} · somtum.fun\n')
+        say(f'{APP_NAME} {VERSION} · {SERVER_NAME}\n')
         for i, (_, label) in enumerate(choices, 1):
             say(f'  {i}. {label}')
         answer = input('\nPlay: ').strip()
@@ -778,7 +788,7 @@ def gtk_message(text, error=False):
     GLib.set_prgname(APP_ID)
     gtk_style(Gtk, Adw)
     loop = GLib.MainLoop()
-    window = Gtk.Window(title='Somtum Launcher', resizable=False, default_width=440)
+    window = Gtk.Window(title=APP_NAME, resizable=False, default_width=440)
     window.add_css_class('somtum')
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=20, margin_start=24, margin_end=24)
     label = Gtk.Label(label=text, wrap=True, xalign=0, selectable=True, max_width_chars=60)
@@ -800,7 +810,7 @@ def run_gui(page=None, auto=None):
     Gtk, Adw = load_gtk()
     from gi.repository import Gdk, Gio, GLib
     GLib.set_prgname(APP_ID)
-    GLib.set_application_name('Somtum Launcher')
+    GLib.set_application_name(APP_NAME)
     app = (Adw.Application if Adw else Gtk.Application)(application_id=APP_ID, flags=getattr(Gio.ApplicationFlags, 'DEFAULT_FLAGS', Gio.ApplicationFlags.FLAGS_NONE))
     holder = {}
 
@@ -848,7 +858,7 @@ class LauncherWindow:
         self.restart_ready = False
 
         V, H = Gtk.Orientation.VERTICAL, Gtk.Orientation.HORIZONTAL
-        self.window = w = Gtk.ApplicationWindow(application=app, title='Somtum Launcher', default_width=820, default_height=520)
+        self.window = w = Gtk.ApplicationWindow(application=app, title=APP_NAME, default_width=820, default_height=520)
         w.add_css_class('somtum')
         w.set_size_request(760, 480)
         # Our own title area: the window buttons sit above the page, like on Windows; the rail drags the window.
@@ -879,7 +889,7 @@ class LauncherWindow:
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True, hexpand=True)
         self.nav = {}
         first = None
-        for key, label in (('lazer', 'TumThai'), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
+        for key, label in (('lazer', LAZER_NAME), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
             button = Gtk.ToggleButton(label=label)
             button.get_child().set_xalign(0)
             button.add_css_class('nav')
@@ -985,8 +995,8 @@ class LauncherWindow:
 
     def build_lazer(self):
         box = self.column()
-        box.append(self.label('TumThai', 'heading'))
-        box.append(self.label('Our osu!(lazer) client, made for somtum.fun. The launcher downloads its AppImage once '
+        box.append(self.label(LAZER_NAME, 'heading'))
+        box.append(self.label(f'Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once '
                               'and keeps it up to date.', 'subtle'))
         self.lazer_state = self.spaced(self.label(''), 22)
         box.append(self.lazer_state)
@@ -998,7 +1008,7 @@ class LauncherWindow:
         Gtk = self.Gtk
         box = self.column()
         box.append(self.label('Stable', 'heading'))
-        box.append(self.label('Your own osu!(stable), started on somtum.fun with our anti-cheat. On Linux it runs '
+        box.append(self.label(f'Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. On Linux it runs '
                               'through osu-winello, which installs osu! with a Wine made for it.', 'subtle'))
         self.stable_state = self.spaced(self.label('', wrap=False), 22)
         box.append(self.stable_state)
@@ -1030,7 +1040,7 @@ class LauncherWindow:
         Gtk = self.Gtk
         box = self.column()
         box.append(self.label('Legacy', 'heading'))
-        box.append(self.label('osu! as it was from 2008 to 2015, patched for somtum.fun. Each build downloads the first '
+        box.append(self.label(f'osu! as it was from 2008 to 2015, patched for {SERVER_NAME}. Each build downloads the first '
                               'time you play it, and runs under Wine.', 'subtle'))
         box.append(self.spaced(self.label('Some builds may show an "Application Error" box from .NET while you play. If the game is still '
                                           'running, don\'t press OK (that closes osu!): just click back on the game window and carry on.',
@@ -1084,11 +1094,11 @@ class LauncherWindow:
                                         self.quiet('Check for updates', lambda: self.load_list(force=True)),
                                         self.install_button), 8))
 
-        box.append(self.label('SOMTUM.FUN', 'section'))
+        box.append(self.label(SERVER_NAME.upper(), 'section'))
         links = self.spaced(self.label(''), 4)
         links.set_markup(f'<a href="{WEBSITE}">Website</a>  ·  <a href="{DISCORD}">Discord</a>  ·  <a href="{HELP}">Help</a>')
         box.append(links)
-        box.append(self.spaced(self.label('somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; '
+        box.append(self.spaced(self.label(f'{SERVER_NAME} is a fan-run server. It is not affiliated with ppy Pty Ltd; '
                                           'osu! is a trademark of ppy Pty Ltd.', 'subtle', 'small'), 14))
         return box
 
@@ -1105,10 +1115,10 @@ class LauncherWindow:
             self.lazer_button.set_label('Install')
         elif have is None:
             size = f" ({build['size'] / 1048576:.0f} MB)" if build.get('size') else ''
-            self.lazer_state.set_text(f'Not installed yet. Install downloads TumThai {latest}{size}, then starts it.')
+            self.lazer_state.set_text(f'Not installed yet. Install downloads {LAZER_NAME} {latest}{size}, then starts it.')
             self.lazer_button.set_label('Install')
         elif lazer_needs_download(data, settings):
-            self.lazer_state.set_text(f'Installed: {have}. TumThai {latest} is out: Play updates it first.')
+            self.lazer_state.set_text(f'Installed: {have}. {LAZER_NAME} {latest} is out: Play updates it first.')
             self.lazer_button.set_label('Update')
         else:
             self.lazer_state.set_text(f'Installed: {have}. Up to date.' if latest else f'Installed: {have}.')
@@ -1162,7 +1172,7 @@ class LauncherWindow:
             self.update_button.set_visible(True)
         if not self.busy:
             if data is None:
-                self.set_status("Can't reach dl.somtum.fun. Check your connection.", error=True)
+                self.set_status(f"Can't reach {DL_HOST}. Check your connection.", error=True)
             else:
                 self.set_status('Up to date.' if force else '')
         self.refresh()
@@ -1312,7 +1322,7 @@ class LauncherWindow:
         if version:
             self.restart_ready = True
             self.update_button.set_label('Restart to finish')
-            self.set_status(f'Somtum Launcher {version} is ready: restart it to use it.')
+            self.set_status(f'{APP_NAME} {version} is ready: restart it to use it.')
 
     def open_folder(self, folder):
         os.makedirs(folder, exist_ok=True)
@@ -1361,7 +1371,7 @@ def main():
         say('\n'.join(l[2:] for l in lines[:lines.index('')] if l.startswith('#')))
         return 0
     if args and args[0] in ('-v', '--version'):
-        say(f'Somtum Launcher {VERSION}')
+        say(f'{APP_NAME} {VERSION}')
         return 0
     try:
         refresh_install()

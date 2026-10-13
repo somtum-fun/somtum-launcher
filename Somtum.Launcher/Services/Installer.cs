@@ -16,9 +16,9 @@ namespace Somtum.Launcher.Services
     /// </summary>
     internal static class Installer
     {
-        private const string app_name = "Somtum Launcher";
+        private const string app_name = Server.AppName;
         private const string exe_name = "somtum-launcher.exe";
-        private const string uninstall_key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SomtumLauncher";
+        private const string uninstall_key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + Server.UninstallKey;
 
         public static string InstallFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", app_name);
@@ -60,7 +60,7 @@ namespace Somtum.Launcher.Services
                         try { path = process.MainModule.FileName; } catch { }
                         if (path != null && string.Equals(Path.GetFullPath(path), Path.GetFullPath(InstalledExe), StringComparison.OrdinalIgnoreCase))
                         {
-                            MessageBox.Show("Somtum Launcher is open. Close it, then run the installer again.", app_name, MessageBoxButton.OK, MessageBoxImage.Information);
+                            MessageBox.Show(app_name + " is open. Close it, then run the installer again.", app_name, MessageBoxButton.OK, MessageBoxImage.Information);
                             return false;
                         }
                     }
@@ -76,7 +76,7 @@ namespace Somtum.Launcher.Services
             }
             catch (Exception e)
             {
-                MessageBox.Show($"Somtum Launcher couldn't be installed: {e.Message}", app_name, MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"{app_name} couldn't be installed: {e.Message}", app_name, MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
         }
@@ -84,7 +84,7 @@ namespace Somtum.Launcher.Services
         /// <summary>Uninstalls: shortcuts, the installed-apps entry and the program; the downloaded clients if the player says so.</summary>
         public static void Uninstall()
         {
-            if (MessageBox.Show("Uninstall Somtum Launcher?", app_name, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            if (MessageBox.Show("Uninstall " + app_name + "?", app_name, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
             var removeData = Directory.Exists(Paths.Root)
@@ -109,7 +109,7 @@ namespace Somtum.Launcher.Services
                 WindowStyle = ProcessWindowStyle.Hidden,
             });
 
-            MessageBox.Show("Somtum Launcher is uninstalled.", app_name, MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(app_name + " is uninstalled.", app_name, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         /// <summary>Keeps the installed-apps entry's version current (after a self-update).</summary>
@@ -134,11 +134,11 @@ namespace Somtum.Launcher.Services
             {
                 key.SetValue("DisplayName", app_name);
                 key.SetValue("DisplayVersion", App.Version.ToString(3));
-                key.SetValue("Publisher", "somtum.fun");
+                key.SetValue("Publisher", Server.Name);
                 key.SetValue("DisplayIcon", InstalledExe);
                 key.SetValue("InstallLocation", InstallFolder);
                 key.SetValue("UninstallString", $"\"{InstalledExe}\" --uninstall");
-                key.SetValue("URLInfoAbout", "https://osu.somtum.fun/home/download");
+                key.SetValue("URLInfoAbout", Server.DownloadPage);
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 key.SetValue("EstimatedSize", (int)(new FileInfo(InstalledExe).Length / 1024), RegistryValueKind.DWord);
@@ -155,7 +155,7 @@ namespace Somtum.Launcher.Services
             linkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { target });
             linkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { Path.GetDirectoryName(target) });
             linkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { target + ",0" });
-            linkType.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { "Play on somtum.fun" });
+            linkType.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { "Play on " + Server.Name });
             linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
         }
     }

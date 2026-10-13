@@ -17,7 +17,7 @@ namespace Somtum.Launcher.Services
 
         public static readonly string Root = IsPortable
             ? Path.Combine(ExeFolder, "data")
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "somtum");
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Server.DataFolder);
 
         public static string Settings => Path.Combine(Root, "settings.json");
         public static string ManifestCache => Path.Combine(Root, "manifest.json");

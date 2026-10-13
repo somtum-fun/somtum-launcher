@@ -20,6 +20,12 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 
+  <!-- ./build.sh -p:SomtumServer=dev: Somtum Launcher Dev, for the development server (blueskychan.dev; Services/Server.cs). -->
+  <PropertyGroup Condition="'$(SomtumServer)' == 'dev'">
+    <DefineConstants>$(DefineConstants);SOMTUM_DEV</DefineConstants>
+    <Product>Somtum Launcher Dev</Product>
+  </PropertyGroup>
+
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
     <Page Include="MainWindow.xaml" />

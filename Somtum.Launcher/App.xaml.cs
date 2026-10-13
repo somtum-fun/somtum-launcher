@@ -35,10 +35,10 @@ namespace Somtum.Launcher
             Installer.RefreshVersion();
 
             // One launcher at a time: a second one would fight over the same downloads.
-            singleInstance = new Mutex(true, @"Local\somtum-launcher", out var first);
+            singleInstance = new Mutex(true, Server.SingleInstance, out var first);
             if (!first)
             {
-                MessageBox.Show("Somtum Launcher is already open.", "Somtum Launcher", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Server.AppName + " is already open.", Server.AppName, MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 return;
             }

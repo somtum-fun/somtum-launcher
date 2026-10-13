@@ -55,7 +55,7 @@ namespace Somtum.Launcher.Services
     [DataContract]
     internal sealed class Manifest
     {
-        public const string Url = "https://dl.somtum.fun/manifest.json";
+        public const string Url = Server.ManifestUrl;
 
         /// <summary>The launcher itself (self-update).</summary>
         [DataMember(Name = "self")] public SelfRelease Self { get; set; }

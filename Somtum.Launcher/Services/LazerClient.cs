@@ -17,7 +17,7 @@ namespace Somtum.Launcher.Services
 
         /// <summary>TumThai installed with TumThai-win-Setup.exe (Velopack's own folder).</summary>
         private static string InstallerCopy =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TumThai", exe_name);
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Server.LazerPackId, exe_name);
 
         private static string LauncherCopy => Path.Combine(Paths.Lazer, exe_name);
 
