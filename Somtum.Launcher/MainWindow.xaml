@@ -355,6 +355,8 @@
                         <TextBlock Style="{StaticResource Heading}" Text="Legacy"/>
                         <TextBlock Style="{StaticResource Subtle}"
                                    Text="osu! as it was from 2008 to 2015, patched for somtum.fun. Each build downloads the first time you play it."/>
+                        <TextBlock Style="{StaticResource Subtle}" Margin="0,10,0,0"
+                                   Text="Some builds may show an &quot;Application Error&quot; box from .NET while you play. If the game is still running, don't press OK (that closes osu!): just click back on the game window and carry on."/>
                         <ComboBox x:Name="LegacyList" Margin="0,22,0,0" MaxDropDownHeight="300" SelectionChanged="OnLegacyPicked"
                                   IsTextSearchEnabled="True" TextSearch.TextPath="Build"/>
                         <TextBlock x:Name="LegacyNote" Style="{StaticResource Subtle}" Margin="0,10,0,0"/>
