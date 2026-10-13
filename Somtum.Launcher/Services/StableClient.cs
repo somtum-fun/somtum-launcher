@@ -103,22 +103,48 @@ namespace Somtum.Launcher.Services
             }
         }
 
-        /// <summary>pkms.dll and pkms_injector.exe are resources inside the patcher exe.</summary>
+        /// <summary>
+        /// pkms.dll and pkms_injector.exe are resources inside the patcher exe. Read in an AppDomain of their
+        /// own that is unloaded afterwards: a process can hold only one copy of an assembly, so loading a newer
+        /// patcher into the launcher's own domain fails ("already loaded from a different location") until restart.
+        /// </summary>
         private static void Unpack()
         {
-            var assembly = Assembly.ReflectionOnlyLoad(File.ReadAllBytes(PatcherPath));
-            foreach (var name in native_files)
+            var domain = AppDomain.CreateDomain("somtum-patcher-unpack", null, new AppDomainSetup { ApplicationBase = AppDomain.CurrentDomain.BaseDirectory });
+            try
             {
-                using (var stream = assembly.GetManifestResourceStream(name))
+                var unpacker = (ResourceUnpacker)domain.CreateInstanceAndUnwrap(typeof(ResourceUnpacker).Assembly.FullName, typeof(ResourceUnpacker).FullName);
+                string missing = unpacker.Unpack(PatcherPath, native_files, Paths.Stable);
+                if (missing != null)
+                    throw new InvalidDataException("The downloaded Somtum Patcher is missing a part. Please try again later.");
+            }
+            finally
+            {
+                AppDomain.Unload(domain);
+            }
+        }
+
+        /// <summary>Runs in the throwaway AppDomain: copies the named resources of an assembly file out to a folder.</summary>
+        public sealed class ResourceUnpacker : MarshalByRefObject
+        {
+            /// <summary>Copies each resource to <paramref name="folder"/>; returns the first one missing, or null.</summary>
+            public string Unpack(string assemblyPath, string[] names, string folder)
+            {
+                var assembly = Assembly.ReflectionOnlyLoad(File.ReadAllBytes(assemblyPath));
+                foreach (var name in names)
                 {
-                    if (stream == null)
-                        throw new InvalidDataException("The downloaded Somtum Patcher is missing a part. Please try again later.");
-                    var path = Path.Combine(Paths.Stable, name);
-                    using (var file = new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
-                        stream.CopyTo(file);
-                    if (File.Exists(path)) File.Delete(path);
-                    File.Move(path + ".tmp", path);
+                    using (var stream = assembly.GetManifestResourceStream(name))
+                    {
+                        if (stream == null)
+                            return name;
+                        var path = Path.Combine(folder, name);
+                        using (var file = new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+                            stream.CopyTo(file);
+                        if (File.Exists(path)) File.Delete(path);
+                        File.Move(path + ".tmp", path);
+                    }
                 }
+                return null;
             }
         }
 
