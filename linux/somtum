@@ -11,7 +11,19 @@
 #   somtum menu                 the menu without the window (terminal, or zenity from the desktop)
 #   somtum update               updates this launcher
 #   somtum install              puts somtum in ~/.local/bin and adds it (and TumThai) to your app menu
+#   somtum set                  the settings below, for machines without the window
 #   somtum --version
+#
+# Any of lazer, stable and legacy also take:
+#   --steam-run / --no-steam-run    start the game inside steam-run (NixOS and other distributions that
+#                                   don't keep libraries where the games look), whatever the setting says
+#   --no-icu                        start TumThai without ICU (lazer only)
+#
+# And, kept in the settings (the window's Settings page, or):
+#   somtum set steam-run auto|always|never   auto: used on NixOS when steam-run is installed
+#   somtum set no-icu on|off                 TumThai without ICU: it starts where libicu is missing, but
+#                                            text, dates and sorting can come out wrong. Install ICU instead
+#                                            where you can (on NixOS, steam-run brings its own).
 #
 # Everything comes from dl.somtum.fun/manifest.json, the list the website's download page uses too.
 # Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
@@ -32,7 +44,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
@@ -275,6 +287,156 @@ def newer(version, than):
         return False
 
 
+# ── steam-run: for NixOS and other distributions without the usual Linux folders ──────────────
+# Our downloads (TumThai's AppImage, Wine and the old builds) are ordinary Linux programs that look for
+# their libraries in /usr/lib and friends. NixOS keeps everything in /nix/store, so they don't start
+# there. steam-run (pkgs.steam-run) lends them the folders they expect, the same way Steam's games run.
+
+STEAM_RUN_CHOICES = [('auto', 'Automatic: on NixOS, when steam-run is installed'),
+                     ('always', 'Always'), ('never', 'Never')]
+
+STEAM_RUN_HELP = ("steam-run wasn't found. On NixOS, add it to your system:\n\n"
+                  "  environment.systemPackages = [ pkgs.steam-run ];\n\n"
+                  "then rebuild (sudo nixos-rebuild switch). To try it once, without installing:\n\n"
+                  "  nix-shell -p steam-run")
+
+
+def os_release():
+    """/etc/os-release as a dict (ID, ID_LIKE, NAME, ...), {} when there's none."""
+    values = {}
+    try:
+        with open('/etc/os-release') as f:
+            for line in f:
+                key, sep, value = line.strip().partition('=')
+                if sep:
+                    values[key] = value.strip('"\'')
+    except OSError:
+        pass
+    return values
+
+
+_nixos = None
+
+
+def is_nixos():
+    """NixOS (not just the Nix package manager on another distribution)."""
+    global _nixos
+    if _nixos is None:
+        _nixos = os.path.exists('/etc/NIXOS') or os_release().get('ID') == 'nixos'
+    return _nixos
+
+
+def find_steam_run():
+    """steam-run: the one chosen in the settings, else the one on PATH, else None."""
+    chosen = load_settings().get('steam_run_path')
+    if chosen:
+        return chosen if os.access(chosen, os.X_OK) else None
+    return shutil.which('steam-run') or shutil.which('steam-run-native')
+
+
+def steam_run_choice(args=()):
+    """What the settings say, with --steam-run / --no-steam-run on the command line winning."""
+    if '--steam-run' in (args or ()):
+        return 'always'
+    if '--no-steam-run' in (args or ()):
+        return 'never'
+    choice = load_settings().get('steam_run') or 'auto'
+    return choice if choice in [key for key, _ in STEAM_RUN_CHOICES] else 'auto'
+
+
+def steam_run_wanted(args=()):
+    """Whether steam-run should be used: 'always', or 'auto' on NixOS."""
+    choice = steam_run_choice(args)
+    return choice == 'always' or (choice == 'auto' and is_nixos())
+
+
+def steam_run_in_use(args=()):
+    """steam-run as it will actually be used (wanted and installed), else None."""
+    return find_steam_run() if steam_run_wanted(args) else None
+
+
+def steam_run_prefix(args=(), quiet=False):
+    """What goes in front of a game's command: ['steam-run'], or [] when it isn't wanted or needed."""
+    if not steam_run_wanted(args):
+        return []
+    found = find_steam_run()
+    if found:
+        if not quiet:
+            say(f'Starting through {found}.')
+        return [found]
+    if steam_run_choice(args) == 'always':
+        raise Failure(STEAM_RUN_HELP)
+    # NixOS without it: say so, but still try, in case this one happens to work.
+    if not quiet:
+        say("This looks like NixOS, where games need steam-run to find their libraries, "
+            "but steam-run wasn't found.\n" + STEAM_RUN_HELP)
+    return []
+
+
+# ── ICU: .NET needs it, and some distributions don't give TumThai a libicu it can find ─────────
+
+_icu = None
+
+
+def has_icu():
+    """True/False when it can be told whether .NET will find ICU (libicuuc), else None.
+    Looked up once: the window asks for it whenever it redraws."""
+    global _icu
+    if _icu is not None:
+        return _icu
+    _icu = _look_for_icu()
+    return _icu
+
+
+def _look_for_icu():
+    folders = [f for f in (os.environ.get('LD_LIBRARY_PATH') or '').split(':') if f]
+    folders += ['/usr/lib', '/usr/lib64', '/lib', '/lib64', '/usr/local/lib',
+                f'/usr/lib/{platform.machine()}-linux-gnu']
+    looked = False
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        looked = True
+        if any(name.startswith('libicuuc.so') for name in names):
+            return True
+    if shutil.which('ldconfig'):
+        try:
+            found = subprocess.run(['ldconfig', '-p'], capture_output=True, text=True, timeout=15, check=False)
+            looked = True
+            if 'libicuuc.so' in found.stdout:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return False if looked else None
+
+
+def icu_missing():
+    """Whether TumThai is likely to stop at startup for want of ICU."""
+    found = has_icu()
+    if found is None:
+        # Nothing to look at: on NixOS that's normal (everything lives in /nix/store), elsewhere assume it's fine.
+        return is_nixos()
+    return not found
+
+
+ICU_HELP = (f"{LAZER_NAME} (and .NET) needs ICU for text, dates and sorting.\n"
+            "The proper fix is to install it:\n"
+            "  Debian, Ubuntu, Mint:  sudo apt install libicu-dev\n"
+            "  Fedora:                sudo dnf install libicu\n"
+            "  Arch, Manjaro:         sudo pacman -S icu\n"
+            "  NixOS:                 start through steam-run (Settings), or add pkgs.icu\n"
+            "If you can't, turn on \"Start without ICU\" in Settings (or: somtum set no-icu on). "
+            f"{LAZER_NAME} then starts in .NET's invariant mode, which gets it running, but text, dates "
+            "and sorting can come out wrong and it isn't a well-tested way to play.")
+
+
+def icu_bypass(args=()):
+    """Whether to start TumThai without ICU: the setting, or --no-icu on the command line."""
+    return '--no-icu' in (args or ()) or bool(load_settings().get('lazer_no_icu'))
+
+
 # ── TumThai ───────────────────────────────────────────────────────────────────────────────────
 
 def lazer_state(data, settings):
@@ -295,6 +457,7 @@ def lazer(args):
     settings = load_settings()
     data = manifest()
     have, latest, build = lazer_state(data, settings)
+    prefix = steam_run_prefix(args)  # before downloading: no point getting a game that can't start
 
     # The AppImage doesn't update itself: the launcher keeps it on the list's version.
     if lazer_needs_download(data, settings):
@@ -304,11 +467,19 @@ def lazer(args):
     elif have is None:
         raise Failure(f"Can't reach {DL_HOST} to download {LAZER_NAME}. Check your connection and try again.")
 
-    say(f'Starting {LAZER_NAME}...')
     env = dict(os.environ)
     # Tells TumThai its updates come from elsewhere (this launcher), so it doesn't look for its own.
     env['OSU_EXTERNAL_UPDATE_PROVIDER'] = 'somtum-launcher'
-    start([LAZER_APPIMAGE], cwd=LAZER_DIR, env=env)
+    without_icu = icu_bypass(args)
+    if without_icu:
+        # .NET's invariant mode: it starts without ICU, but text, dates and sorting can come out wrong.
+        env['DOTNET_SYSTEM_GLOBALIZATION_INVARIANT'] = '1'
+        say('Starting without ICU (invariant mode). Installing ICU properly is better: see Settings.')
+    elif not prefix and icu_missing():
+        # Said, not done: starting in invariant mode behind the player's back would be worse.
+        say("ICU wasn't found, so " + LAZER_NAME + " may not start.\n" + ICU_HELP)
+    say(f'Starting {LAZER_NAME}...')
+    start(prefix + [LAZER_APPIMAGE], cwd=LAZER_DIR, env=env)
     return f'{LAZER_NAME} started.'
 
 
@@ -363,6 +534,7 @@ def stable(args):
     osu_exe = osu_exe_winpath()
     settings = load_settings()
     with_patcher = '--no-patcher' not in args
+    prefix = steam_run_prefix(args)
 
     running = subprocess.run(['pgrep', '-f', r'osu!\.exe'], capture_output=True)
     if running.returncode == 0:
@@ -386,7 +558,7 @@ def stable(args):
     # --launch-and-inject headless mode instead — it starts osu!, HoLLy-injects the managed
     # patcher runtime, and the runtime LoadLibrary's pkms in-process. Same path the Windows
     # Launcher uses when IsWine() is true.
-    command = [wine, '--wine', winepath(patcher_exe), f'--launch-and-inject={osu_exe}']
+    command = prefix + [wine, '--wine', winepath(patcher_exe), f'--launch-and-inject={osu_exe}']
     if with_patcher:
         command.append('--with-patcher')
     result = subprocess.run(command, cwd=STABLE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -415,8 +587,13 @@ LEGACY_WINE_CHOICES = [('auto', "Automatic: osu-winello's, else the system's"), 
                        ('wine', "The system's wine"), ('custom', 'Another Wine (choose it)')]
 
 
-def legacy_wine():
-    """Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's."""
+def legacy_wine(args=()):
+    """Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's.
+    With steam-run in front of it where that's wanted (NixOS)."""
+    return steam_run_prefix(args) + legacy_wine_command()
+
+
+def legacy_wine_command():
     settings = load_settings()
     choice = settings.get('legacy_wine') or 'auto'
     if choice == 'osu-wine':
@@ -459,7 +636,7 @@ def legacy(args):
     entry = next((b for b in builds if b['build'].lower() == name.lower()), None)
     folder = os.path.join(LEGACY_DIR, entry['build'] if entry else name)
     exe = os.path.join(folder, 'osu!.exe')
-    wine = legacy_wine()  # before downloading: no point getting a build that can't start
+    wine = legacy_wine(args)  # before downloading: no point getting a build that can't start
 
     if entry and legacy_state(entry, settings) != 'ready':
         zip_path = os.path.join(DOWNLOADS, entry['build'] + '.zip')
@@ -661,6 +838,48 @@ def refresh_install(args=None):
         write_menu_entries(INSTALLED, terminal)
     except OSError:
         pass
+
+
+SET_HELP = ('somtum set steam-run auto|always|never   steam-run for the games (NixOS)\n'
+            f'somtum set no-icu on|off                 start {LAZER_NAME} without ICU\n'
+            'somtum set                               what they are now')
+
+
+def show_settings():
+    settings = load_settings()
+    found = find_steam_run()
+    in_use = steam_run_in_use()
+    say(f"steam-run: {settings.get('steam_run') or 'auto'}"
+        + (f' (in use: {in_use})' if in_use else f' (found: {found}, not used)' if found else ' (not found)'))
+    say(f"no-icu:    {'on' if settings.get('lazer_no_icu') else 'off'}"
+        + ('' if settings.get('lazer_no_icu') else f" (ICU {'found' if not icu_missing() else 'not found'})"))
+    if is_nixos():
+        say('\nThis is NixOS.')
+    say('\n' + SET_HELP)
+
+
+def set_setting(args):
+    """somtum set: the options the window's Settings page has, for machines without GTK."""
+    if not args:
+        show_settings()
+        return None
+    key, value = args[0], (args[1].lower() if len(args) > 1 else '')
+    if key == 'steam-run':
+        if value not in [k for k, _ in STEAM_RUN_CHOICES]:
+            raise Failure('steam-run: auto, always or never.\n\n' + SET_HELP)
+        change_settings(steam_run=None if value == 'auto' else value)
+        if value != 'never' and not find_steam_run():
+            say(STEAM_RUN_HELP + '\n')
+    elif key == 'no-icu':
+        if value not in ('on', 'off'):
+            raise Failure('no-icu: on or off.\n\n' + SET_HELP)
+        change_settings(lazer_no_icu=True if value == 'on' else None)
+        if value == 'on':
+            say('Installing ICU properly is better: text, dates and sorting can come out wrong without it.\n')
+    else:
+        raise Failure(f'Unknown setting "{key}".\n\n' + SET_HELP)
+    show_settings()
+    return None
 
 
 def menu():
@@ -1000,6 +1219,9 @@ class LauncherWindow:
                               'and keeps it up to date.', 'subtle'))
         self.lazer_state = self.spaced(self.label(''), 22)
         box.append(self.lazer_state)
+        # Shown only when this system is one TumThai won't start on as it is (no ICU, or NixOS without steam-run).
+        self.lazer_note = self.spaced(self.label('', 'subtle', 'small'), 8)
+        box.append(self.lazer_note)
         self.lazer_button = self.spaced(self.play_button(self.on_lazer), 18)
         box.append(self.lazer_button)
         return box
@@ -1087,6 +1309,44 @@ class LauncherWindow:
         self.wine_row.set_visible(current == 'custom')
         box.append(self.wine_row)
 
+        box.append(self.label('STEAM-RUN (NIXOS AND THE LIKE)', 'section'))
+        box.append(self.spaced(self.label(
+            'On NixOS the games can\'t find their libraries, because the system doesn\'t keep them where other '
+            'distributions do. steam-run lends them those folders, as it does for Steam\'s games. Used for '
+            f'{LAZER_NAME}, stable and the legacy builds.', 'subtle', 'small'), 6))
+        self.steam_run_dropdown = Gtk.DropDown.new_from_strings([label for _, label in STEAM_RUN_CHOICES])
+        steam_keys = [key for key, _ in STEAM_RUN_CHOICES]
+        steam_current = settings.get('steam_run') or 'auto'
+        self.steam_run_dropdown.set_selected(steam_keys.index(steam_current) if steam_current in steam_keys else 0)
+        self.steam_run_dropdown.connect('notify::selected', lambda d, _: self.on_steam_run_choice(steam_keys[d.get_selected()]))
+        box.append(self.spaced(self.steam_run_dropdown, 8))
+        self.steam_run_entry = Gtk.Entry(hexpand=True, text=settings.get('steam_run_path') or '', placeholder_text='/path/to/steam-run')
+        self.steam_run_entry.connect('changed', lambda e: (change_settings(steam_run_path=e.get_text().strip() or None), self.refresh()))
+        box.append(self.spaced(self.row(self.steam_run_entry, self.quiet('Choose...', lambda: self.choose_file(self.steam_run_entry))), 8))
+        self.steam_run_hint = self.spaced(self.label('', 'subtle', 'small'), 4)
+        box.append(self.steam_run_hint)
+
+        box.append(self.label(f'ICU (FOR {LAZER_NAME.upper()})', 'section'))
+        self.icu_box = self.spaced(Gtk.CheckButton(label='Start without ICU'), 6)
+        self.icu_box.set_active(bool(settings.get('lazer_no_icu')))
+        self.icu_box.connect('toggled', lambda b: (change_settings(lazer_no_icu=b.get_active() or None), self.refresh()))
+        box.append(self.icu_box)
+        icu_note = self.label(
+            f'{LAZER_NAME} needs ICU, the library .NET uses for text, dates and sorting. Where it isn\'t there '
+            '(NixOS, and some other distributions) the game stops at startup. This starts it in .NET\'s '
+            'invariant mode instead (DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1), which gets it running.',
+            'subtle', 'small')
+        icu_note.set_margin_start(28)
+        box.append(icu_note)
+        icu_warn = self.label('Installing ICU properly is better: without it, text, dates and sorting can come out '
+                              'wrong, and this is not a well-tested way to play. On NixOS, steam-run above brings '
+                              'its own ICU and is the better fix.', 'subtle', 'small')
+        icu_warn.set_margin_start(28)
+        icu_warn.set_margin_top(6)
+        box.append(icu_warn)
+        self.icu_hint = self.spaced(self.label('', 'subtle', 'small'), 8)
+        box.append(self.icu_hint)
+
         box.append(self.label('FILES', 'section'))
         box.append(self.spaced(self.label(ROOT, wrap=False), 6))
         self.install_button = self.quiet('Add to app menu', self.on_install)
@@ -1124,6 +1384,23 @@ class LauncherWindow:
             self.lazer_state.set_text(f'Installed: {have}. Up to date.' if latest else f'Installed: {have}.')
             self.lazer_button.set_label('Play')
 
+        steam_run_on = steam_run_in_use() is not None
+        if settings.get('lazer_no_icu'):
+            note = ('Starting without ICU (Settings): text, dates and sorting can come out wrong. '
+                    'Installing ICU properly is better.')
+        elif steam_run_on:
+            note = 'Starting through steam-run (Settings), which gives it the libraries NixOS keeps elsewhere.'
+        elif is_nixos() and not find_steam_run():
+            note = ('This looks like NixOS. Install steam-run (pkgs.steam-run) and the launcher will use it; '
+                    "without it, TumThai probably won't start.")
+        elif icu_missing():
+            note = (f"ICU wasn't found, so {LAZER_NAME} may not start. Install it (libicu), or turn on "
+                    '"Start without ICU" in Settings.')
+        else:
+            note = ''
+        self.lazer_note.set_text(note)
+        self.lazer_note.set_visible(bool(note))
+
         wine = find_osu_wine()
         osu_exe = find_osu_exe()
         if not wine:
@@ -1142,6 +1419,30 @@ class LauncherWindow:
         self.stable_button.set_label('Play' if wine and osu_exe else 'Check again')
         self.osu_wine_entry.set_placeholder_text(shutil.which('osu-wine') or os.path.join(BIN_DIR, 'osu-wine'))
         self.osu_wine_hint.set_text(f'In use: {wine}' if wine else 'Not found. Leave this empty to use the one osu-winello installs.')
+
+        steam_run = find_steam_run()
+        choice = settings.get('steam_run') or 'auto'
+        self.steam_run_entry.set_placeholder_text(shutil.which('steam-run') or '/path/to/steam-run')
+        if steam_run_in_use():
+            self.steam_run_hint.set_text(f'In use: {steam_run}')
+        elif steam_run:
+            self.steam_run_hint.set_text(f'Found: {steam_run}. Not used with this setting.')
+        elif choice == 'never':
+            self.steam_run_hint.set_text('Not found, and turned off anyway.')
+        elif is_nixos():
+            self.steam_run_hint.set_text('This looks like NixOS, but steam-run wasn\'t found: '
+                                         'add pkgs.steam-run to your system, or choose it above.')
+        else:
+            self.steam_run_hint.set_text('Not found. Only needed on NixOS and the like.')
+
+        if settings.get('lazer_no_icu'):
+            self.icu_hint.set_text('')
+        elif steam_run_in_use():
+            self.icu_hint.set_text('steam-run brings its own ICU: leave this off.')
+        elif icu_missing():
+            self.icu_hint.set_text(f"ICU wasn't found on this system, so {LAZER_NAME} may not start.")
+        else:
+            self.icu_hint.set_text('ICU was found: leave this off.')
 
         self.on_legacy_picked()
         self.install_button.set_label('Update app menu entries' if is_installed() else 'Add to app menu')
@@ -1309,6 +1610,10 @@ class LauncherWindow:
         change_settings(legacy_wine=None if key == 'auto' else key)
         self.wine_row.set_visible(key == 'custom')
 
+    def on_steam_run_choice(self, key):
+        change_settings(steam_run=None if key == 'auto' else key)
+        self.refresh()
+
     def on_install(self):
         self.run(install, ([],))
 
@@ -1359,7 +1664,7 @@ class LauncherWindow:
 
 
 COMMANDS = {'lazer': lazer, 'stable': stable, 'legacy': legacy, 'update': update, 'install': install,
-            'refresh-install': refresh_install}
+            'refresh-install': refresh_install, 'set': set_setting}
 
 
 def main():
