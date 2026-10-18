@@ -1,3 +1,5 @@
+using System;
+
 namespace Somtum.Launcher.Services
 {
     /// <summary>
@@ -36,6 +38,15 @@ namespace Somtum.Launcher.Services
 
         public const string DownloadPage = Website + "/home/download";
         public const string Help = Website + "/wiki/Help_centre";
+
+        /// <summary>
+        /// <see cref="Website"/> and <see cref="Help"/> as <see cref="Uri"/>, for Hyperlink.NavigateUri.
+        /// A literal in XAML is type-converted by the parser, but {x:Static} hands the value over
+        /// as-is: binding the string constants straight to NavigateUri threw ArgumentException
+        /// inside SetValue and took the whole window down before it could be shown.
+        /// </summary>
+        public static readonly Uri WebsiteUri = new Uri(Website);
+        public static readonly Uri HelpUri = new Uri(Help);
 
         /// <summary>One open launcher at a time (per build: somtum.fun's was always this name).</summary>
         public const string SingleInstance = @"Local\" + DataFolder + "-launcher";

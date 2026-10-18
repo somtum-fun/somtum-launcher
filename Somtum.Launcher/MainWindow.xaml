@@ -388,11 +388,11 @@
 
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,16,0,2" Text="{x:Static svc:Server.NameCaps}"/>
                         <TextBlock>
-                            <Hyperlink NavigateUri="{x:Static svc:Server.Website}" RequestNavigate="OnLink"><Run Text="Website"/></Hyperlink>
+                            <Hyperlink NavigateUri="{x:Static svc:Server.WebsiteUri}" RequestNavigate="OnLink"><Run Text="Website"/></Hyperlink>
                             <Run Text="  ·  "/>
                             <Hyperlink NavigateUri="https://discord.gg/U6Ztb3mRyz" RequestNavigate="OnLink"><Run Text="Discord"/></Hyperlink>
                             <Run Text="  ·  "/>
-                            <Hyperlink NavigateUri="{x:Static svc:Server.Help}" RequestNavigate="OnLink"><Run Text="Help"/></Hyperlink>
+                            <Hyperlink NavigateUri="{x:Static svc:Server.HelpUri}" RequestNavigate="OnLink"><Run Text="Help"/></Hyperlink>
                         </TextBlock>
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,14,0,0"
                                    Text="{x:Static svc:Server.NotAffiliated}"/>
