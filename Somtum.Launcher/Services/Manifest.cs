@@ -62,6 +62,8 @@ namespace Somtum.Launcher.Services
 
         [DataMember(Name = "lazer")] public LazerRelease Lazer { get; set; }
 
+        [DataMember(Name = "lazer_next")] public LazerRelease LazerNext { get; set; }
+
         /// <summary>Somtum Patcher: one exe with the Relax/Autopilot patcher, pkms and its injector inside.</summary>
         [DataMember(Name = "patcher")] public Versioned Patcher { get; set; }
 

@@ -23,6 +23,7 @@ namespace Somtum.Launcher.Services
         public static string ManifestCache => Path.Combine(Root, "manifest.json");
         public static string Downloads => Path.Combine(Root, "downloads");
         public static string Lazer => Path.Combine(Root, "lazer");
+        public static string LazerNext => Path.Combine(Root, "lazer-next");
         public static string Stable => Path.Combine(Root, "stable");
         public static string Legacy => Path.Combine(Root, "legacy");
         public static string Pending => Path.Combine(Root, "pending");

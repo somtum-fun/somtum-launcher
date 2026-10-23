@@ -3,6 +3,7 @@
 #
 #   somtum                      the launcher's window (GTK 4); without GTK, a menu in the terminal or zenity
 #   somtum lazer                TumThai: installs or updates its AppImage, then starts it
+#   somtum lazer-next           TumThai!Next: installs or updates the performance edition AppImage, then starts it
 #   somtum stable [--no-patcher]
 #                               your osu!(stable) through osu-winello, with our anti-cheat (pkms) and,
 #                               unless --no-patcher, the Relax/Autopilot patcher
@@ -44,17 +45,17 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.1'
+VERSION = '1.0.3'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
 SERVER = 'somtum'
 if SERVER == 'dev':
-    SERVER_NAME, APP_NAME, LAZER_NAME, DATA_NAME = 'blueskychan.dev', 'Somtum Launcher Dev', 'TumThai Dev', 'somtum-dev'
-    APP_ID, LAZER_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.LauncherDev', 'fun.somtum.TumThaiDev', 'somtum-launcher-dev', 'tumthai-dev'
+    SERVER_NAME, APP_NAME, LAZER_NAME, LAZER_NEXT_NAME, DATA_NAME = 'blueskychan.dev', 'Somtum Launcher Dev', 'TumThai Dev', 'TumThai!Next Dev', 'somtum-dev'
+    APP_ID, LAZER_ID, LAZER_NEXT_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.LauncherDev', 'fun.somtum.TumThaiDev', 'fun.somtum.TumThaiNextDev', 'somtum-launcher-dev', 'tumthai-dev'
 else:
-    SERVER_NAME, APP_NAME, LAZER_NAME, DATA_NAME = 'somtum.fun', 'Somtum Launcher', 'TumThai', 'somtum'
-    APP_ID, LAZER_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.Launcher', 'fun.somtum.TumThai', 'somtum-launcher', 'tumthai'
+    SERVER_NAME, APP_NAME, LAZER_NAME, LAZER_NEXT_NAME, DATA_NAME = 'somtum.fun', 'Somtum Launcher', 'TumThai', 'TumThai!Next', 'somtum'
+    APP_ID, LAZER_ID, LAZER_NEXT_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.Launcher', 'fun.somtum.TumThai', 'fun.somtum.TumThaiNext', 'somtum-launcher', 'tumthai'
 DL_HOST = f'dl.{SERVER_NAME}'
 MANIFEST_URL = f'https://{DL_HOST}/manifest.json'
 WEBSITE = f'https://osu.{SERVER_NAME}'
@@ -69,6 +70,8 @@ SETTINGS = os.path.join(ROOT, 'settings.json')
 MANIFEST_CACHE = os.path.join(ROOT, 'manifest.json')
 LAZER_DIR = os.path.join(ROOT, 'lazer')
 LAZER_APPIMAGE = os.path.join(LAZER_DIR, 'TumThai.AppImage')
+LAZER_NEXT_DIR = os.path.join(ROOT, 'lazer-next')
+LAZER_NEXT_APPIMAGE = os.path.join(LAZER_NEXT_DIR, 'TumThaiNext.AppImage')
 STABLE_DIR = os.path.join(ROOT, 'stable')
 LEGACY_DIR = os.path.join(ROOT, 'legacy')
 DOWNLOADS = os.path.join(ROOT, 'downloads')
@@ -439,33 +442,42 @@ def icu_bypass(args=()):
 
 # ── TumThai ───────────────────────────────────────────────────────────────────────────────────
 
-def lazer_state(data, settings):
+def lazer_state(data, settings, next_edition=False):
     """(installed version or None, the list's version or None, the list's download or None)."""
-    release = (data or {}).get('lazer') or {}
-    have = (settings.get('lazer_version') or '?') if os.path.exists(LAZER_APPIMAGE) else None
+    key = 'lazer_next' if next_edition else 'lazer'
+    ver_key = 'lazer_next_version' if next_edition else 'lazer_version'
+    appimage = LAZER_NEXT_APPIMAGE if next_edition else LAZER_APPIMAGE
+    release = (data or {}).get(key) or {}
+    have = (settings.get(ver_key) or '?') if os.path.exists(appimage) else None
     # The AppImage for this machine: ARM (aarch64) or Intel/AMD (x86_64).
     arm = platform.machine().lower() in ('aarch64', 'arm64')
     return have, release.get('version'), release.get('linux_arm64' if arm else 'linux_x64')
 
 
-def lazer_needs_download(data, settings):
-    have, latest, build = lazer_state(data, settings)
+def lazer_needs_download(data, settings, next_edition=False):
+    have, latest, build = lazer_state(data, settings, next_edition=next_edition)
     return bool(build) and (have is None or have != latest)
 
 
-def lazer(args):
+def lazer(args, next_edition=False):
     settings = load_settings()
     data = manifest()
-    have, latest, build = lazer_state(data, settings)
+    name = LAZER_NEXT_NAME if next_edition else LAZER_NAME
+    appimage = LAZER_NEXT_APPIMAGE if next_edition else LAZER_APPIMAGE
+    lazer_dir = LAZER_NEXT_DIR if next_edition else LAZER_DIR
+    have, latest, build = lazer_state(data, settings, next_edition=next_edition)
     prefix = steam_run_prefix(args)  # before downloading: no point getting a game that can't start
 
     # The AppImage doesn't update itself: the launcher keeps it on the list's version.
-    if lazer_needs_download(data, settings):
-        download(build['url'], build.get('size'), LAZER_APPIMAGE, f"Downloading {LAZER_NAME} {latest or ''}...")
-        os.chmod(LAZER_APPIMAGE, os.stat(LAZER_APPIMAGE).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        change_settings(lazer_version=latest)
+    if lazer_needs_download(data, settings, next_edition=next_edition):
+        download(build['url'], build.get('size'), appimage, f"Downloading {name} {latest or ''}...")
+        os.chmod(appimage, os.stat(appimage).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if next_edition:
+            change_settings(lazer_next_version=latest)
+        else:
+            change_settings(lazer_version=latest)
     elif have is None:
-        raise Failure(f"Can't reach {DL_HOST} to download {LAZER_NAME}. Check your connection and try again.")
+        raise Failure(f"Can't reach {DL_HOST} to download {name}. Check your connection and try again.")
 
     env = dict(os.environ)
     # Tells TumThai its updates come from elsewhere (this launcher), so it doesn't look for its own.
@@ -477,10 +489,14 @@ def lazer(args):
         say('Starting without ICU (invariant mode). Installing ICU properly is better: see Settings.')
     elif not prefix and icu_missing():
         # Said, not done: starting in invariant mode behind the player's back would be worse.
-        say("ICU wasn't found, so " + LAZER_NAME + " may not start.\n" + ICU_HELP)
-    say(f'Starting {LAZER_NAME}...')
-    start(prefix + [LAZER_APPIMAGE], cwd=LAZER_DIR, env=env)
-    return f'{LAZER_NAME} started.'
+        say("ICU wasn't found, so " + name + " may not start.\n" + ICU_HELP)
+    say(f'Starting {name}...')
+    start(prefix + [appimage], cwd=lazer_dir, env=env)
+    return f'{name} started.'
+
+
+def lazer_next(args):
+    return lazer(args, next_edition=True)
 
 
 # ── osu!(stable), through osu-winello ─────────────────────────────────────────────────────────
@@ -529,7 +545,170 @@ def winepath(path):
     return 'Z:' + os.path.abspath(path).replace('/', '\\')
 
 
+OTD_RELAY = os.path.join(ROOT, 'otd-ipc')
+
+
+def otd_daemon_socket():
+    """The running OpenTabletDriver daemon's IPC socket on the host, or None.
+    .NET puts it in the daemon's $TMPDIR, else /tmp, as CoreFxPipe_OpenTabletDriver.Daemon."""
+    try:
+        pids = [p for p in os.listdir('/proc') if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                cmdline = f.read()
+        except OSError:
+            continue
+        if b'OpenTabletDriver.Daemon' not in cmdline and b'otd-daemon' not in cmdline:
+            continue
+        tmp = '/tmp'
+        try:
+            with open(f'/proc/{pid}/environ', 'rb') as f:
+                for var in f.read().split(b'\0'):
+                    if var.startswith(b'TMPDIR=/'):
+                        tmp = var[7:].decode(errors='replace').rstrip('/') or '/tmp'
+        except OSError:
+            pass
+        for path in (f'{tmp}/CoreFxPipe_OpenTabletDriver.Daemon', '/tmp/CoreFxPipe_OpenTabletDriver.Daemon'):
+            try:
+                if stat.S_ISSOCK(os.stat(path).st_mode):
+                    return path
+            except OSError:
+                pass
+    return None
+
+
+def start_otd_relay():
+    """Starts `somtum otd-relay` in the background for stable.
+
+    steam-run (NixOS) gives the game a private /tmp inside a user namespace: the daemon's socket in
+    the host /tmp isn't visible there, and the kernel won't let the sandbox reach it through
+    /proc/<pid>/root either. The relay runs on the host and listens on ROOT/otd-ipc (the home folder
+    is shared with the sandbox) while an OpenTabletDriver daemon is running, forwarding each
+    connection to it so pkms can read the live filters. Never stops the game."""
+    if len(OTD_RELAY.encode()) >= 108:
+        return
+    have_daemon = otd_daemon_socket() is not None
+    try:
+        subprocess.Popen([sys.executable, me(), 'otd-relay'], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    if have_daemon:
+        for _ in range(25):
+            if os.path.exists(OTD_RELAY):
+                break
+            time.sleep(0.01)
+
+
+def osu_running():
+    return subprocess.run(['pgrep', '-f', r'osu!\.exe'], capture_output=True).returncode == 0
+
+
+def otd_relay(args):
+    """The relay itself (see start_otd_relay). One per user: a second copy finds the lock taken and
+    leaves. Keeps ROOT/otd-ipc bound while the daemon is up and osu! runs (2 minutes to appear)."""
+    import fcntl
+    import selectors
+    import socket
+
+    os.makedirs(ROOT, exist_ok=True)
+    lock = open(OTD_RELAY + '.lock', 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return None
+
+    def pump(a, b):
+        sel = selectors.DefaultSelector()
+        sel.register(a, selectors.EVENT_READ, b)
+        sel.register(b, selectors.EVENT_READ, a)
+        try:
+            while True:
+                for key, _ in sel.select(timeout=60):
+                    data = key.fileobj.recv(65536)
+                    if not data:
+                        return
+                    key.data.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+    def serve(client):
+        path = otd_daemon_socket()   # looked up per connection: the daemon may have restarted
+        if path is None:
+            client.close()
+            return
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            upstream.connect(path)
+        except OSError:
+            client.close()
+            upstream.close()
+            return
+        pump(client, upstream)
+
+    server = None
+
+    def close_server():
+        nonlocal server
+        if server is not None:
+            try:
+                server.close()
+            except OSError:
+                pass
+            server = None
+        remove(OTD_RELAY)
+
+    started = time.monotonic()
+    seen_osu = False
+    last_check = 0.0
+    try:
+        while True:
+            now = time.monotonic()
+            if now - last_check >= 10:
+                last_check = now
+                if osu_running():
+                    seen_osu = True
+                elif seen_osu or now - started > 120:
+                    break
+            if otd_daemon_socket() is not None:
+                if server is None:
+                    remove(OTD_RELAY)
+                    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    old_umask = os.umask(0o177)   # the socket is the daemon's front door: this user only
+                    try:
+                        server.bind(OTD_RELAY)
+                    finally:
+                        os.umask(old_umask)
+                    server.listen(8)
+                    server.settimeout(3)
+            elif server is not None:
+                close_server()
+            if server is None:
+                time.sleep(3)
+                continue
+            try:
+                client, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=serve, args=(client,), daemon=True).start()
+    finally:
+        close_server()
+    return None
+
+
 def stable(args):
+    start_otd_relay()
     wine = osu_wine()
     osu_exe = osu_exe_winpath()
     settings = load_settings()
@@ -664,6 +843,7 @@ def legacy(args):
 
     last = entry['build'] if entry else name
     change_settings(last_legacy_build=last)
+    start_otd_relay()
     say(f"Starting {last}...")
     start(wine + [winepath(exe)], cwd=folder)
     return f'{last} started.'
@@ -766,6 +946,10 @@ def desktop_files(target, terminal):
             f"[Desktop Entry]\nType=Application\nName={LAZER_NAME}\nComment={SERVER_NAME}'s lazer client\n"
             f"Exec={exec_path} lazer\nIcon={ICON_LAZER}\nTerminal={terminal}\nCategories=Game;\n"
             "Keywords=osu;lazer;somtum;rhythm;\nStartupNotify=true\nStartupWMClass=tumthai\n" + marker),
+        f'{LAZER_NEXT_ID}.desktop': (
+            f"[Desktop Entry]\nType=Application\nName={LAZER_NEXT_NAME}\nComment={SERVER_NAME}'s performance lazer client (tumthai-framework)\n"
+            f"Exec={exec_path} lazer-next\nIcon={ICON_LAZER}\nTerminal={terminal}\nCategories=Game;\n"
+            "Keywords=osu;lazer;somtum;tumthai;next;rhythm;\nStartupNotify=true\nStartupWMClass=tumthai\n" + marker),
     }
 
 
@@ -883,7 +1067,8 @@ def set_setting(args):
 
 
 def menu():
-    choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
+    choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('lazer-next', f'{LAZER_NEXT_NAME} (lazer, performance edition)'),
+               ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
                ('stable-plain', 'osu!(stable), without the patcher'), ('legacy', 'Legacy client (2008-2015)'),
                ('update', 'Update this launcher')]
     if ZENITY:
@@ -1108,7 +1293,7 @@ class LauncherWindow:
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True, hexpand=True)
         self.nav = {}
         first = None
-        for key, label in (('lazer', LAZER_NAME), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
+        for key, label in (('lazer', LAZER_NAME), ('lazer_next', LAZER_NEXT_NAME), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
             button = Gtk.ToggleButton(label=label)
             button.get_child().set_xalign(0)
             button.add_css_class('nav')
@@ -1139,6 +1324,7 @@ class LauncherWindow:
         right.append(header)
         right.append(self.stack)
         self.stack.add_named(self.page(self.build_lazer()), 'lazer')
+        self.stack.add_named(self.page(self.build_lazer_next()), 'lazer_next')
         self.stack.add_named(self.page(self.build_stable()), 'stable')
         self.stack.add_named(self.page(self.build_legacy()), 'legacy')
         self.stack.add_named(self.page(self.build_settings()), 'settings')
@@ -1224,6 +1410,20 @@ class LauncherWindow:
         box.append(self.lazer_note)
         self.lazer_button = self.spaced(self.play_button(self.on_lazer), 18)
         box.append(self.lazer_button)
+        return box
+
+    def build_lazer_next(self):
+        box = self.column()
+        box.append(self.label(LAZER_NEXT_NAME, 'heading'))
+        box.append(self.label(f'Our heavily modified performance edition of TumThai on tumthai-framework, made for {SERVER_NAME}. '
+                              'Includes selectable 500–8000 Hz input/audio/update polling, display refresh rate control, '
+                              'Vulkan rendering, and a real-time latency counter.', 'subtle'))
+        self.lazer_next_state = self.spaced(self.label(''), 22)
+        box.append(self.lazer_next_state)
+        self.lazer_next_note = self.spaced(self.label('', 'subtle', 'small'), 8)
+        box.append(self.lazer_next_note)
+        self.lazer_next_button = self.spaced(self.play_button(self.on_lazer_next), 18)
+        box.append(self.lazer_next_button)
         return box
 
     def build_stable(self):
@@ -1401,6 +1601,23 @@ class LauncherWindow:
         self.lazer_note.set_text(note)
         self.lazer_note.set_visible(bool(note))
 
+        have_next, latest_next, build_next = lazer_state(data, settings, next_edition=True)
+        if have_next is None and not build_next:
+            self.lazer_next_state.set_text("Not installed yet. The list of downloads isn't loaded: check your connection.")
+            self.lazer_next_button.set_label('Install')
+        elif have_next is None:
+            size_next = f" ({build_next['size'] / 1048576:.0f} MB)" if build_next.get('size') else ''
+            self.lazer_next_state.set_text(f'Not installed yet. Install downloads {LAZER_NEXT_NAME} {latest_next}{size_next}, then starts it.')
+            self.lazer_next_button.set_label('Install')
+        elif lazer_needs_download(data, settings, next_edition=True):
+            self.lazer_next_state.set_text(f'Installed: {have_next}. {LAZER_NEXT_NAME} {latest_next} is out: Play updates it first.')
+            self.lazer_next_button.set_label('Update')
+        else:
+            self.lazer_next_state.set_text(f'Installed: {have_next}. Up to date.' if latest_next else f'Installed: {have_next}.')
+            self.lazer_next_button.set_label('Play')
+        self.lazer_next_note.set_text(note)
+        self.lazer_next_note.set_visible(bool(note))
+
         wine = find_osu_wine()
         osu_exe = find_osu_exe()
         if not wine:
@@ -1480,6 +1697,9 @@ class LauncherWindow:
         if self.auto == 'lazer':
             self.auto = None
             self.on_lazer(close_after=True)
+        elif self.auto == 'lazer_next':
+            self.auto = None
+            self.on_lazer_next(close_after=True)
         return False
 
     def legacy_label(self, b):
@@ -1541,7 +1761,7 @@ class LauncherWindow:
         return False
 
     def set_enabled(self, enabled):
-        for widget in (self.lazer_button, self.stable_button, self.legacy_button, self.install_button, self.update_button):
+        for widget in (self.lazer_button, self.lazer_next_button, self.stable_button, self.legacy_button, self.install_button, self.update_button):
             widget.set_sensitive(enabled)
 
     def run(self, func, args=(), done=None):
@@ -1588,6 +1808,9 @@ class LauncherWindow:
 
     def on_lazer(self, close_after=False):
         self.run(lazer, ([],), done=(lambda _: self.window.close()) if close_after else None)
+
+    def on_lazer_next(self, close_after=False):
+        self.run(lazer_next, ([],), done=(lambda _: self.window.close()) if close_after else None)
 
     def on_stable(self):
         if not (find_osu_wine() and find_osu_exe()):
@@ -1663,8 +1886,9 @@ class LauncherWindow:
         self.window.present()
 
 
-COMMANDS = {'lazer': lazer, 'stable': stable, 'legacy': legacy, 'update': update, 'install': install,
-            'refresh-install': refresh_install, 'set': set_setting}
+COMMANDS = {'lazer': lazer, 'lazer-next': lazer_next, 'lazer_next': lazer_next, 'stable': stable,
+            'legacy': legacy, 'update': update, 'install': install, 'refresh-install': refresh_install,
+            'set': set_setting, 'otd-relay': otd_relay}
 
 
 def main():
@@ -1698,6 +1922,9 @@ def main():
                 lazer_needs_download(manifest(), load_settings()):
             # From the app menu with a download to do: show it in the window, which closes once TumThai starts.
             return run_gui(page='lazer', auto='lazer')
+        elif args[0] in ('lazer-next', 'lazer_next') and not sys.stdin.isatty() and load_gtk() and \
+                lazer_needs_download(manifest(), load_settings(), next_edition=True):
+            return run_gui(page='lazer_next', auto='lazer_next')
         elif args[0] in COMMANDS:
             COMMANDS[args[0]](args[1:])
         else:

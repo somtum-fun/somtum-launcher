@@ -39,6 +39,7 @@ namespace Somtum.Launcher
 
             switch (settings.LastTab)
             {
+                case "lazer_next": NavLazerNext.IsChecked = true; break;
                 case "stable": NavStable.IsChecked = true; break;
                 case "legacy": NavLegacy.IsChecked = true; break;
                 case "settings": NavSettings.IsChecked = true; break;
@@ -113,6 +114,7 @@ namespace Somtum.Launcher
         private void RefreshAll()
         {
             RefreshLazer();
+            RefreshLazerNext();
             RefreshStable();
             RefreshLegacy();
             var osu = StableClient.FindOsu(settings);
@@ -145,14 +147,48 @@ namespace Somtum.Launcher
                 if (LazerClient.InstalledExe == null)
                 {
                     SetStatus("Downloading TumThai...");
-                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress("Unpacking TumThai..."), token);
+                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress("Unpacking TumThai..."), token, next: false);
                 }
 
                 SetStatus("Starting TumThai...");
-                LazerClient.Launch();
+                LazerClient.Launch(next: false);
                 Launched("TumThai");
             });
             RefreshLazer();
+        }
+
+        private void RefreshLazerNext()
+        {
+            if (LazerClient.GetInstalledExe(next: true) != null)
+            {
+                LazerNextState.Text = LazerClient.IsInstalledByItsOwnInstaller(next: true)
+                    ? "Installed (with TumThai!Next's installer). It updates itself."
+                    : "Installed. It updates itself.";
+                LazerNextButton.Content = "Play";
+            }
+            else
+            {
+                var size = manifest?.LazerNext?.WindowsPortable?.Size ?? 0;
+                LazerNextState.Text = size > 0 ? $"Not installed yet: a {Mb(size)} download." : "Not installed yet.";
+                LazerNextButton.Content = "Install";
+            }
+        }
+
+        private async void OnLazerNext(object sender, RoutedEventArgs e)
+        {
+            await Run(async token =>
+            {
+                if (LazerClient.GetInstalledExe(next: true) == null)
+                {
+                    SetStatus("Downloading TumThai!Next...");
+                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress("Unpacking TumThai!Next..."), token, next: true);
+                }
+
+                SetStatus("Starting TumThai!Next...");
+                LazerClient.Launch(next: true);
+                Launched("TumThai!Next");
+            });
+            RefreshLazerNext();
         }
 
         // ── Stable ──────────────────────────────────────────────────────────────────────────
@@ -365,6 +401,7 @@ namespace Somtum.Launcher
         private void SetBusy(bool isBusy)
         {
             LazerButton.IsEnabled = !isBusy;
+            LazerNextButton.IsEnabled = !isBusy;
             StableButton.IsEnabled = !isBusy;
             UpdateButton.IsEnabled = !isBusy;
             LegacyList.IsEnabled = !isBusy;
@@ -419,6 +456,7 @@ namespace Somtum.Launcher
             if (PageLazer == null) return; // still building the window
             var tab = (string)((RadioButton)sender).Tag;
             PageLazer.Visibility = tab == "lazer" ? Visibility.Visible : Visibility.Collapsed;
+            PageLazerNext.Visibility = tab == "lazer_next" ? Visibility.Visible : Visibility.Collapsed;
             PageStable.Visibility = tab == "stable" ? Visibility.Visible : Visibility.Collapsed;
             PageLegacy.Visibility = tab == "legacy" ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = tab == "settings" ? Visibility.Visible : Visibility.Collapsed;
