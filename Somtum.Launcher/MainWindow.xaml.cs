@@ -137,15 +137,18 @@ namespace Somtum.Launcher
             if (LazerClient.GetInstalledExe(next) != null)
             {
                 LazerState.Text = LazerClient.IsInstalledByItsOwnInstaller(next)
-                    ? $"Installed (with {name}'s installer). It updates itself."
-                    : "Installed. It updates itself.";
+                    ? "Installed. It updates itself."
+                    : "Installed (an older portable copy). It updates itself.";
                 LazerButton.Content = "Play";
             }
             else
             {
-                var size = (next ? manifest?.LazerNext : manifest?.Lazer)?.WindowsPortable?.Size ?? 0;
-                LazerState.Text = size > 0 ? $"Not installed yet: a {Mb(size)} download." : "Not installed yet.";
-                LazerButton.Content = "Install";
+                var size = (next ? manifest?.LazerNext : manifest?.Lazer)?.WindowsInstaller?.Size ?? 0;
+                string download = size > 0 ? $"a {Mb(size)} download" : "a download";
+                LazerState.Text = LazerClient.OtherStreamInstalled(next)
+                    ? $"{LazerClient.Name(!next)} is installed. Switching to {name} is {download}, then it replaces it (same account, beatmaps and scores)."
+                    : $"Not installed yet: {download}, installed like any app (Start menu, installed apps).";
+                LazerButton.Content = LazerClient.OtherStreamInstalled(next) ? "Switch" : "Install";
             }
         }
 
@@ -168,7 +171,7 @@ namespace Somtum.Launcher
                 if (LazerClient.GetInstalledExe(next) == null)
                 {
                     SetStatus($"Downloading {name}...");
-                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress($"Unpacking {name}..."), token, next);
+                    await LazerClient.InstallAsync(manifest, DownloadProgress(), new Progress<string>(text => SetStatus(text)), token, next);
                 }
 
                 SetStatus($"Starting {name}...");

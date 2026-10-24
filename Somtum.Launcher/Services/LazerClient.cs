@@ -8,10 +8,11 @@ namespace Somtum.Launcher.Services
 {
     /// <summary>
     /// TumThai (lazer), in either of its streams: TumThai, or TumThai!Next (the same app on
-    /// tumthai-framework, Velopack channel win-next). The launcher installs a stream's portable build
-    /// into %LocalAppData%\somtum\lazer (TumThai!Next into lazer-next) once; after that it updates
-    /// itself (Velopack), so the launcher only starts it. A TumThai installed with its own installer is
-    /// used as it is when it's the stream the player picked.
+    /// tumthai-framework, Velopack channel win-next). The launcher installs it as an app, with the
+    /// stream's own installer (Velopack's Setup.exe, silently: Start menu entry, installed-apps entry,
+    /// %LocalAppData%\TumThai[Dev]); picking the other stream installs that one over it. After that it
+    /// updates itself, so the launcher only starts it. Portable copies older launchers unpacked
+    /// (%LocalAppData%\somtum\lazer, lazer-next) are still started while there's no installed one.
     /// </summary>
     internal static class LazerClient
     {
@@ -49,31 +50,46 @@ namespace Somtum.Launcher.Services
         /// <summary>The stream's TumThai to start, or null when it isn't installed.</summary>
         public static string GetInstalledExe(bool next)
         {
+            if (InstallerCopyIs(next))
+                return InstallerCopy;
+            // An older launcher's portable copy, while TumThai isn't installed as an app.
             string launcherCopy = GetLauncherCopy(next);
-            return InstallerCopyIs(next) ? InstallerCopy : File.Exists(launcherCopy) ? launcherCopy : null;
+            return !File.Exists(InstallerCopy) && File.Exists(launcherCopy) ? launcherCopy : null;
         }
 
         public static bool IsInstalledByItsOwnInstaller(bool next) => InstallerCopyIs(next);
 
-        public static async Task InstallAsync(Manifest manifest, IProgress<DownloadProgress> download, IProgress<double> extract, CancellationToken token, bool next)
+        /// <summary>Whether TumThai is installed as an app, but in the other stream (installing this one replaces it).</summary>
+        public static bool OtherStreamInstalled(bool next) => File.Exists(InstallerCopy) && !InstallerCopyIs(next);
+
+        public static async Task InstallAsync(Manifest manifest, IProgress<DownloadProgress> download, IProgress<string> status, CancellationToken token, bool next)
         {
             var release = next ? manifest?.LazerNext : manifest?.Lazer;
-            var portable = release?.WindowsPortable ?? throw new InvalidOperationException($"{Name(next)} isn't in the download list right now.");
-            var zip = Path.Combine(Paths.Downloads, next ? "TumThaiNext-portable.zip" : "TumThai-portable.zip");
-            var destDir = next ? Paths.LazerNext : Paths.Lazer;
+            var setup = release?.WindowsInstaller ?? throw new InvalidOperationException($"{Name(next)} isn't in the download list right now.");
+            var exe = Path.Combine(Paths.Downloads, next ? "TumThaiNext-Setup.exe" : "TumThai-Setup.exe");
 
-            await Http.DownloadAsync(portable.Url, portable.Size, zip, download, token).ConfigureAwait(false);
+            await Http.DownloadAsync(setup.Url, setup.Size, exe, download, token).ConfigureAwait(false);
             try
             {
-                await Task.Run(() => Zip.ExtractOver(zip, destDir, extract), token).ConfigureAwait(false);
+                status?.Report($"Installing {Name(next)}...");
+                // --silent: no dialogs (Velopack). It installs into %LocalAppData%\<app>, over the other stream if
+                // that's installed, and adds the Start menu and installed-apps entries.
+                using (var installer = Process.Start(new ProcessStartInfo(exe, "--silent") { UseShellExecute = false }))
+                {
+                    if (installer == null)
+                        throw new IOException($"{Name(next)}'s installer didn't start.");
+                    await Task.Run(() => installer.WaitForExit(), token).ConfigureAwait(false);
+                    if (installer.ExitCode != 0)
+                        throw new IOException($"{Name(next)}'s installer stopped with an error ({installer.ExitCode}).");
+                }
             }
             finally
             {
-                TryDelete(zip);
+                TryDelete(exe);
             }
 
-            if (!File.Exists(GetLauncherCopy(next)))
-                throw new IOException($"{Name(next)}'s download didn't have {exe_name} in it.");
+            if (!InstallerCopyIs(next))
+                throw new IOException($"{Name(next)} didn't install. Try its installer from the download page.");
         }
 
         public static void Launch(bool next)
