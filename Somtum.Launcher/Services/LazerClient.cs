@@ -15,7 +15,13 @@ namespace Somtum.Launcher.Services
     /// </summary>
     internal static class LazerClient
     {
-        private const string exe_name = "TumThai.exe";
+        /// <summary>
+        /// Velopack's launch stub, named after the app's title (TumThai.exe, TumThai Dev.exe), at the top of the
+        /// install; the game itself is current\tumthai.exe, which is what carries the version.
+        /// </summary>
+        private const string exe_name = Server.LazerName + ".exe";
+
+        private static string GameExe(string stub) => Path.Combine(Path.GetDirectoryName(stub), "current", "tumthai.exe");
 
         public static string Name(bool next) => next ? Server.LazerNextName : Server.LazerName;
 
@@ -25,12 +31,12 @@ namespace Somtum.Launcher.Services
 
         private static string GetLauncherCopy(bool next) => Path.Combine(next ? Paths.LazerNext : Paths.Lazer, exe_name);
 
-        /// <summary>Whether <paramref name="exe"/> is a TumThai!Next build (its version ends in -next).</summary>
-        private static bool IsNext(string exe)
+        /// <summary>Whether the install <paramref name="stub"/> starts is a TumThai!Next build (its version ends in -next).</summary>
+        private static bool IsNext(string stub)
         {
             try
             {
-                return (FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? string.Empty).Contains("-next");
+                return (FileVersionInfo.GetVersionInfo(GameExe(stub)).ProductVersion ?? string.Empty).Contains("-next");
             }
             catch
             {
