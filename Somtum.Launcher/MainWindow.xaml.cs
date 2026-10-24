@@ -37,9 +37,16 @@ namespace Somtum.Launcher
             VersionText.Text += Paths.IsPortable ? " (portable)" : Installer.IsInstalledCopy ? string.Empty : " (not installed)";
             PatcherBox.IsChecked = settings.UsePatcher;
 
+            // TumThai!Next used to have a tab of its own: it's TumThai's other stream now.
+            if (settings.LastTab == "lazer_next")
+            {
+                settings.LastTab = "lazer";
+                settings.LazerStream = "next";
+            }
+            LazerStreamList.SelectedIndex = settings.LazerNext ? 1 : 0;
+
             switch (settings.LastTab)
             {
-                case "lazer_next": NavLazerNext.IsChecked = true; break;
                 case "stable": NavStable.IsChecked = true; break;
                 case "legacy": NavLegacy.IsChecked = true; break;
                 case "settings": NavSettings.IsChecked = true; break;
@@ -114,7 +121,6 @@ namespace Somtum.Launcher
         private void RefreshAll()
         {
             RefreshLazer();
-            RefreshLazerNext();
             RefreshStable();
             RefreshLegacy();
             var osu = StableClient.FindOsu(settings);
@@ -125,70 +131,51 @@ namespace Somtum.Launcher
 
         private void RefreshLazer()
         {
-            if (LazerClient.InstalledExe != null)
+            bool next = settings.LazerNext;
+            string name = LazerClient.Name(next);
+            LazerBlurb.Text = next ? Server.LazerNextBlurb : Server.LazerBlurb;
+            if (LazerClient.GetInstalledExe(next) != null)
             {
-                LazerState.Text = LazerClient.InstalledByItsOwnInstaller
-                    ? "Installed (with TumThai's installer). It updates itself."
+                LazerState.Text = LazerClient.IsInstalledByItsOwnInstaller(next)
+                    ? $"Installed (with {name}'s installer). It updates itself."
                     : "Installed. It updates itself.";
                 LazerButton.Content = "Play";
             }
             else
             {
-                var size = manifest?.Lazer?.WindowsPortable?.Size ?? 0;
+                var size = (next ? manifest?.LazerNext : manifest?.Lazer)?.WindowsPortable?.Size ?? 0;
                 LazerState.Text = size > 0 ? $"Not installed yet: a {Mb(size)} download." : "Not installed yet.";
                 LazerButton.Content = "Install";
             }
         }
 
-        private async void OnLazer(object sender, RoutedEventArgs e)
+        private void OnLazerStreamPicked(object sender, SelectionChangedEventArgs e)
         {
-            await Run(async token =>
-            {
-                if (LazerClient.InstalledExe == null)
-                {
-                    SetStatus("Downloading TumThai...");
-                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress("Unpacking TumThai..."), token, next: false);
-                }
-
-                SetStatus("Starting TumThai...");
-                LazerClient.Launch(next: false);
-                Launched("TumThai");
-            });
+            if (LazerState == null) return; // still building the window
+            var stream = (string)((ComboBoxItem)LazerStreamList.SelectedItem).Tag;
+            if (stream == (settings.LazerNext ? "next" : "tumthai")) return;
+            settings.LazerStream = stream;
+            settings.Save();
             RefreshLazer();
         }
 
-        private void RefreshLazerNext()
+        private async void OnLazer(object sender, RoutedEventArgs e)
         {
-            if (LazerClient.GetInstalledExe(next: true) != null)
-            {
-                LazerNextState.Text = LazerClient.IsInstalledByItsOwnInstaller(next: true)
-                    ? "Installed (with TumThai!Next's installer). It updates itself."
-                    : "Installed. It updates itself.";
-                LazerNextButton.Content = "Play";
-            }
-            else
-            {
-                var size = manifest?.LazerNext?.WindowsPortable?.Size ?? 0;
-                LazerNextState.Text = size > 0 ? $"Not installed yet: a {Mb(size)} download." : "Not installed yet.";
-                LazerNextButton.Content = "Install";
-            }
-        }
-
-        private async void OnLazerNext(object sender, RoutedEventArgs e)
-        {
+            bool next = settings.LazerNext;
+            string name = LazerClient.Name(next);
             await Run(async token =>
             {
-                if (LazerClient.GetInstalledExe(next: true) == null)
+                if (LazerClient.GetInstalledExe(next) == null)
                 {
-                    SetStatus("Downloading TumThai!Next...");
-                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress("Unpacking TumThai!Next..."), token, next: true);
+                    SetStatus($"Downloading {name}...");
+                    await LazerClient.InstallAsync(manifest, DownloadProgress(), ExtractProgress($"Unpacking {name}..."), token, next);
                 }
 
-                SetStatus("Starting TumThai!Next...");
-                LazerClient.Launch(next: true);
-                Launched("TumThai!Next");
+                SetStatus($"Starting {name}...");
+                LazerClient.Launch(next);
+                Launched(name);
             });
-            RefreshLazerNext();
+            RefreshLazer();
         }
 
         // ── Stable ──────────────────────────────────────────────────────────────────────────
@@ -401,7 +388,6 @@ namespace Somtum.Launcher
         private void SetBusy(bool isBusy)
         {
             LazerButton.IsEnabled = !isBusy;
-            LazerNextButton.IsEnabled = !isBusy;
             StableButton.IsEnabled = !isBusy;
             UpdateButton.IsEnabled = !isBusy;
             LegacyList.IsEnabled = !isBusy;
@@ -456,7 +442,6 @@ namespace Somtum.Launcher
             if (PageLazer == null) return; // still building the window
             var tab = (string)((RadioButton)sender).Tag;
             PageLazer.Visibility = tab == "lazer" ? Visibility.Visible : Visibility.Collapsed;
-            PageLazerNext.Visibility = tab == "lazer_next" ? Visibility.Visible : Visibility.Collapsed;
             PageStable.Visibility = tab == "stable" ? Visibility.Visible : Visibility.Collapsed;
             PageLegacy.Visibility = tab == "legacy" ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = tab == "settings" ? Visibility.Visible : Visibility.Collapsed;

@@ -25,6 +25,11 @@ namespace Somtum.Launcher.Services
         /// <summary>The legacy build launched last, picked again next time.</summary>
         [DataMember(Name = "last_legacy_build")] public string LastLegacyBuild { get; set; }
 
+        /// <summary>Which TumThai stream to install and start: "next" for TumThai!Next, else TumThai.</summary>
+        [DataMember(Name = "lazer_stream")] public string LazerStream { get; set; }
+
+        public bool LazerNext => LazerStream == "next";
+
         /// <summary>The tab open when the launcher was closed.</summary>
         [DataMember(Name = "last_tab")] public string LastTab { get; set; }
 

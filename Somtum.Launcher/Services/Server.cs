@@ -19,11 +19,13 @@ namespace Somtum.Launcher.Services
         public const string DataFolder = "somtum-dev";
         /// <summary>The installed-apps entry's key.</summary>
         public const string UninstallKey = "SomtumLauncherDev";
-        /// <summary>The TumThai it installs, and its Velopack app (its folder in %LocalAppData%).</summary>
+        /// <summary>
+        /// The TumThai it installs, and its Velopack app (its folder in %LocalAppData%). TumThai!Next is
+        /// another stream of the same app (Velopack channel win-next), not an app of its own.
+        /// </summary>
         public const string LazerName = "TumThai Dev";
         public const string LazerPackId = "TumThaiDev";
         public const string LazerNextName = "TumThai!Next Dev";
-        public const string LazerNextPackId = "TumThaiNextDev";
 #else
         public const string Name = "somtum.fun";
         public const string AppName = "Somtum Launcher";
@@ -33,11 +35,13 @@ namespace Somtum.Launcher.Services
         public const string DataFolder = "somtum";
         /// <summary>The installed-apps entry's key.</summary>
         public const string UninstallKey = "SomtumLauncher";
-        /// <summary>The TumThai it installs, and its Velopack app (its folder in %LocalAppData%).</summary>
+        /// <summary>
+        /// The TumThai it installs, and its Velopack app (its folder in %LocalAppData%). TumThai!Next is
+        /// another stream of the same app (Velopack channel win-next), not an app of its own.
+        /// </summary>
         public const string LazerName = "TumThai";
         public const string LazerPackId = "TumThai";
         public const string LazerNextName = "TumThai!Next";
-        public const string LazerNextPackId = "TumThaiNext";
 #endif
 
         public const string DownloadPage = Website + "/home/download";
@@ -58,7 +62,7 @@ namespace Somtum.Launcher.Services
         // The window's text that names the server.
         public const string NameCaps = Name == "somtum.fun" ? "SOMTUM.FUN" : "BLUESKYCHAN.DEV";
         public const string LazerBlurb = "Our osu!(lazer) client, made for " + Name + ". Installed once, then it keeps itself up to date.";
-        public const string LazerNextBlurb = "Our heavily modified performance edition of TumThai on tumthai-framework, made for " + Name + ". Includes selectable 500–8000 Hz input/audio/update polling, display refresh rate control, Vulkan rendering, and a real-time latency counter.";
+        public const string LazerNextBlurb = "TumThai's performance stream, on tumthai-framework: 500–8000 Hz input/audio/update rates, display refresh rate control, Vulkan and a latency counter. Same account, beatmaps and scores; switch back any time.";
         public const string StableBlurb = "Your own osu!(stable), started on " + Name + ". Install osu! from its own website first.";
         public const string LegacyBlurb = "osu! as it was from 2008 to 2015, patched for " + Name + ". Each build downloads the first time you play it.";
         public const string NotAffiliated = Name + " is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.";

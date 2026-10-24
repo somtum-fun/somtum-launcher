@@ -298,7 +298,6 @@
 
                     <StackPanel>
                         <RadioButton x:Name="NavLazer" Style="{StaticResource NavButton}" Content="TumThai" Tag="lazer" Checked="OnNav"/>
-                        <RadioButton x:Name="NavLazerNext" Style="{StaticResource NavButton}" Content="TumThai!Next" Tag="lazer_next" Checked="OnNav"/>
                         <RadioButton x:Name="NavStable" Style="{StaticResource NavButton}" Content="Stable" Tag="stable" Checked="OnNav"/>
                         <RadioButton x:Name="NavLegacy" Style="{StaticResource NavButton}" Content="Legacy (2008-2015)" Tag="legacy" Checked="OnNav"/>
                         <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" Content="Settings" Tag="settings" Checked="OnNav"/>
@@ -328,21 +327,17 @@
                     <!-- TumThai (lazer) -->
                     <StackPanel x:Name="PageLazer">
                         <TextBlock Style="{StaticResource Heading}" Text="{x:Static svc:Server.LazerName}"/>
-                        <TextBlock Style="{StaticResource Subtle}"
+                        <TextBlock x:Name="LazerBlurb" Style="{StaticResource Subtle}"
                                    Text="{x:Static svc:Server.LazerBlurb}"/>
-                        <TextBlock x:Name="LazerState" Margin="0,22,0,0"/>
+                        <!-- The stream: TumThai, or TumThai!Next (the same app on tumthai-framework). -->
+                        <ComboBox x:Name="LazerStreamList" Margin="0,22,0,0" HorizontalAlignment="Left" MinWidth="220"
+                                  SelectionChanged="OnLazerStreamPicked">
+                            <ComboBoxItem Tag="tumthai" Content="{x:Static svc:Server.LazerName}"/>
+                            <ComboBoxItem Tag="next" Content="{x:Static svc:Server.LazerNextName}"/>
+                        </ComboBox>
+                        <TextBlock x:Name="LazerState" Margin="0,14,0,0"/>
                         <Button x:Name="LazerButton" Style="{StaticResource PlayButton}" Content="Play" HorizontalAlignment="Left"
                                 Margin="0,18,0,0" Click="OnLazer"/>
-                    </StackPanel>
-
-                    <!-- TumThai!Next (lazer performance edition) -->
-                    <StackPanel x:Name="PageLazerNext" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource Heading}" Text="{x:Static svc:Server.LazerNextName}"/>
-                        <TextBlock Style="{StaticResource Subtle}"
-                                   Text="{x:Static svc:Server.LazerNextBlurb}"/>
-                        <TextBlock x:Name="LazerNextState" Margin="0,22,0,0"/>
-                        <Button x:Name="LazerNextButton" Style="{StaticResource PlayButton}" Content="Play" HorizontalAlignment="Left"
-                                Margin="0,18,0,0" Click="OnLazerNext"/>
                     </StackPanel>
 
                     <!-- Stable -->

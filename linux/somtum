@@ -2,8 +2,10 @@
 # Somtum Launcher for Linux: plays somtum.fun's clients.
 #
 #   somtum                      the launcher's window (GTK 4); without GTK, a menu in the terminal or zenity
-#   somtum lazer                TumThai: installs or updates its AppImage, then starts it
-#   somtum lazer-next           TumThai!Next: installs or updates the performance edition AppImage, then starts it
+#   somtum lazer [--next|--tumthai]
+#                               TumThai, in the stream picked in the window (or the one asked for, which is
+#                               then kept): installs or updates its AppImage, then starts it
+#   somtum lazer-next           the same with TumThai!Next, TumThai's performance stream (tumthai-framework)
 #   somtum stable [--no-patcher]
 #                               your osu!(stable) through osu-winello, with our anti-cheat (pkms) and,
 #                               unless --no-patcher, the Relax/Autopilot patcher
@@ -45,7 +47,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.3'
+VERSION = '1.0.4'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
@@ -454,13 +456,25 @@ def lazer_state(data, settings, next_edition=False):
     return have, release.get('version'), release.get('linux_arm64' if arm else 'linux_x64')
 
 
+def lazer_next_picked(settings):
+    """Whether TumThai!Next is the TumThai stream picked (the TumThai page, or lazer --next)."""
+    return settings.get('lazer_stream') == 'next'
+
+
 def lazer_needs_download(data, settings, next_edition=False):
     have, latest, build = lazer_state(data, settings, next_edition=next_edition)
     return bool(build) and (have is None or have != latest)
 
 
-def lazer(args, next_edition=False):
+def lazer(args, next_edition=None):
+    # TumThai and TumThai!Next are one game in two streams: the one asked for is kept as the pick.
+    if next_edition is None and ('--next' in args or '--tumthai' in args):
+        next_edition = '--next' in args
+    if next_edition is not None:
+        change_settings(lazer_stream='next' if next_edition else 'tumthai')
     settings = load_settings()
+    if next_edition is None:
+        next_edition = lazer_next_picked(settings)
     data = manifest()
     name = LAZER_NEXT_NAME if next_edition else LAZER_NAME
     appimage = LAZER_NEXT_APPIMAGE if next_edition else LAZER_APPIMAGE
@@ -946,15 +960,12 @@ def desktop_files(target, terminal):
             f"[Desktop Entry]\nType=Application\nName={LAZER_NAME}\nComment={SERVER_NAME}'s lazer client\n"
             f"Exec={exec_path} lazer\nIcon={ICON_LAZER}\nTerminal={terminal}\nCategories=Game;\n"
             "Keywords=osu;lazer;somtum;rhythm;\nStartupNotify=true\nStartupWMClass=tumthai\n" + marker),
-        f'{LAZER_NEXT_ID}.desktop': (
-            f"[Desktop Entry]\nType=Application\nName={LAZER_NEXT_NAME}\nComment={SERVER_NAME}'s performance lazer client (tumthai-framework)\n"
-            f"Exec={exec_path} lazer-next\nIcon={ICON_LAZER}\nTerminal={terminal}\nCategories=Game;\n"
-            "Keywords=osu;lazer;somtum;tumthai;next;rhythm;\nStartupNotify=true\nStartupWMClass=tumthai\n" + marker),
     }
 
 
-# 1.0.0's app menu entries (with the generic joystick icon), replaced by the ones above.
-OLD_DESKTOP_FILES = ('somtum-launcher.desktop', 'somtum-tumthai.desktop') if SERVER != 'dev' else ()
+# 1.0.0's app menu entries (with the generic joystick icon), replaced by the ones above, and 1.0.3's
+# TumThai!Next entry (it's TumThai's other stream now: TumThai's entry starts the one picked).
+OLD_DESKTOP_FILES = (('somtum-launcher.desktop', 'somtum-tumthai.desktop') if SERVER != 'dev' else ()) + (f'{LAZER_NEXT_ID}.desktop',)
 
 
 def menu_terminal(current=''):
@@ -1067,7 +1078,7 @@ def set_setting(args):
 
 
 def menu():
-    choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('lazer-next', f'{LAZER_NEXT_NAME} (lazer, performance edition)'),
+    choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('lazer-next', f"{LAZER_NEXT_NAME} (TumThai's performance stream)"),
                ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
                ('stable-plain', 'osu!(stable), without the patcher'), ('legacy', 'Legacy client (2008-2015)'),
                ('update', 'Update this launcher')]
@@ -1090,6 +1101,8 @@ def menu():
     if choice == 'legacy':
         picked = pick_legacy(legacy_list(manifest()), load_settings().get('last_legacy_build'))
         return legacy([picked]) if picked else None
+    if choice == 'lazer':
+        return lazer(['--tumthai'])
     if choice:
         return COMMANDS[choice]([])
 
@@ -1293,7 +1306,7 @@ class LauncherWindow:
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True, hexpand=True)
         self.nav = {}
         first = None
-        for key, label in (('lazer', LAZER_NAME), ('lazer_next', LAZER_NEXT_NAME), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
+        for key, label in (('lazer', LAZER_NAME), ('stable', 'Stable'), ('legacy', 'Legacy (2008-2015)'), ('settings', 'Settings')):
             button = Gtk.ToggleButton(label=label)
             button.get_child().set_xalign(0)
             button.add_css_class('nav')
@@ -1324,7 +1337,6 @@ class LauncherWindow:
         right.append(header)
         right.append(self.stack)
         self.stack.add_named(self.page(self.build_lazer()), 'lazer')
-        self.stack.add_named(self.page(self.build_lazer_next()), 'lazer_next')
         self.stack.add_named(self.page(self.build_stable()), 'stable')
         self.stack.add_named(self.page(self.build_legacy()), 'legacy')
         self.stack.add_named(self.page(self.build_settings()), 'settings')
@@ -1349,6 +1361,8 @@ class LauncherWindow:
 
         settings = load_settings()
         start_page = page or settings.get('last_page') or 'lazer'
+        if start_page == 'lazer_next':  # 1.0.3's own TumThai!Next page
+            start_page = 'lazer'
         self.nav.get(start_page, self.nav['lazer']).set_active(True)
         self.refresh()
         self.load_list(force=False)
@@ -1399,31 +1413,24 @@ class LauncherWindow:
     # ── the pages
 
     def build_lazer(self):
+        Gtk = self.Gtk
         box = self.column()
         box.append(self.label(LAZER_NAME, 'heading'))
-        box.append(self.label(f'Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once '
-                              'and keeps it up to date.', 'subtle'))
-        self.lazer_state = self.spaced(self.label(''), 22)
+        self.lazer_blurb = self.label('', 'subtle')
+        box.append(self.lazer_blurb)
+        # The stream: TumThai, or TumThai!Next (the same game on tumthai-framework, its own AppImage).
+        self.lazer_stream_dropdown = Gtk.DropDown.new_from_strings([LAZER_NAME, LAZER_NEXT_NAME])
+        self.lazer_stream_dropdown.set_halign(Gtk.Align.START)
+        self.lazer_stream_dropdown.set_selected(1 if lazer_next_picked(load_settings()) else 0)
+        self.lazer_stream_dropdown.connect('notify::selected', lambda d, _: self.on_lazer_stream(d.get_selected() == 1))
+        box.append(self.spaced(self.lazer_stream_dropdown, 22))
+        self.lazer_state = self.spaced(self.label(''), 14)
         box.append(self.lazer_state)
         # Shown only when this system is one TumThai won't start on as it is (no ICU, or NixOS without steam-run).
         self.lazer_note = self.spaced(self.label('', 'subtle', 'small'), 8)
         box.append(self.lazer_note)
         self.lazer_button = self.spaced(self.play_button(self.on_lazer), 18)
         box.append(self.lazer_button)
-        return box
-
-    def build_lazer_next(self):
-        box = self.column()
-        box.append(self.label(LAZER_NEXT_NAME, 'heading'))
-        box.append(self.label(f'Our heavily modified performance edition of TumThai on tumthai-framework, made for {SERVER_NAME}. '
-                              'Includes selectable 500–8000 Hz input/audio/update polling, display refresh rate control, '
-                              'Vulkan rendering, and a real-time latency counter.', 'subtle'))
-        self.lazer_next_state = self.spaced(self.label(''), 22)
-        box.append(self.lazer_next_state)
-        self.lazer_next_note = self.spaced(self.label('', 'subtle', 'small'), 8)
-        box.append(self.lazer_next_note)
-        self.lazer_next_button = self.spaced(self.play_button(self.on_lazer_next), 18)
-        box.append(self.lazer_next_button)
         return box
 
     def build_stable(self):
@@ -1569,16 +1576,23 @@ class LauncherWindow:
         settings = load_settings()
         data = self.data
 
-        have, latest, build = lazer_state(data, settings)
+        next_edition = lazer_next_picked(settings)
+        name = LAZER_NEXT_NAME if next_edition else LAZER_NAME
+        self.lazer_blurb.set_text(
+            f"TumThai's performance stream, on tumthai-framework: 500–8000 Hz input/audio/update rates, display refresh "
+            'rate control, Vulkan and a latency counter. Same account, beatmaps and scores; switch back any time.'
+            if next_edition else
+            f'Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once and keeps it up to date.')
+        have, latest, build = lazer_state(data, settings, next_edition=next_edition)
         if have is None and not build:
             self.lazer_state.set_text("Not installed yet. The list of downloads isn't loaded: check your connection.")
             self.lazer_button.set_label('Install')
         elif have is None:
             size = f" ({build['size'] / 1048576:.0f} MB)" if build.get('size') else ''
-            self.lazer_state.set_text(f'Not installed yet. Install downloads {LAZER_NAME} {latest}{size}, then starts it.')
+            self.lazer_state.set_text(f'Not installed yet. Install downloads {name} {latest}{size}, then starts it.')
             self.lazer_button.set_label('Install')
-        elif lazer_needs_download(data, settings):
-            self.lazer_state.set_text(f'Installed: {have}. {LAZER_NAME} {latest} is out: Play updates it first.')
+        elif lazer_needs_download(data, settings, next_edition=next_edition):
+            self.lazer_state.set_text(f'Installed: {have}. {name} {latest} is out: Play updates it first.')
             self.lazer_button.set_label('Update')
         else:
             self.lazer_state.set_text(f'Installed: {have}. Up to date.' if latest else f'Installed: {have}.')
@@ -1600,23 +1614,6 @@ class LauncherWindow:
             note = ''
         self.lazer_note.set_text(note)
         self.lazer_note.set_visible(bool(note))
-
-        have_next, latest_next, build_next = lazer_state(data, settings, next_edition=True)
-        if have_next is None and not build_next:
-            self.lazer_next_state.set_text("Not installed yet. The list of downloads isn't loaded: check your connection.")
-            self.lazer_next_button.set_label('Install')
-        elif have_next is None:
-            size_next = f" ({build_next['size'] / 1048576:.0f} MB)" if build_next.get('size') else ''
-            self.lazer_next_state.set_text(f'Not installed yet. Install downloads {LAZER_NEXT_NAME} {latest_next}{size_next}, then starts it.')
-            self.lazer_next_button.set_label('Install')
-        elif lazer_needs_download(data, settings, next_edition=True):
-            self.lazer_next_state.set_text(f'Installed: {have_next}. {LAZER_NEXT_NAME} {latest_next} is out: Play updates it first.')
-            self.lazer_next_button.set_label('Update')
-        else:
-            self.lazer_next_state.set_text(f'Installed: {have_next}. Up to date.' if latest_next else f'Installed: {have_next}.')
-            self.lazer_next_button.set_label('Play')
-        self.lazer_next_note.set_text(note)
-        self.lazer_next_note.set_visible(bool(note))
 
         wine = find_osu_wine()
         osu_exe = find_osu_exe()
@@ -1697,9 +1694,6 @@ class LauncherWindow:
         if self.auto == 'lazer':
             self.auto = None
             self.on_lazer(close_after=True)
-        elif self.auto == 'lazer_next':
-            self.auto = None
-            self.on_lazer_next(close_after=True)
         return False
 
     def legacy_label(self, b):
@@ -1761,7 +1755,7 @@ class LauncherWindow:
         return False
 
     def set_enabled(self, enabled):
-        for widget in (self.lazer_button, self.lazer_next_button, self.stable_button, self.legacy_button, self.install_button, self.update_button):
+        for widget in (self.lazer_button, self.lazer_stream_dropdown, self.stable_button, self.legacy_button, self.install_button, self.update_button):
             widget.set_sensitive(enabled)
 
     def run(self, func, args=(), done=None):
@@ -1809,8 +1803,10 @@ class LauncherWindow:
     def on_lazer(self, close_after=False):
         self.run(lazer, ([],), done=(lambda _: self.window.close()) if close_after else None)
 
-    def on_lazer_next(self, close_after=False):
-        self.run(lazer_next, ([],), done=(lambda _: self.window.close()) if close_after else None)
+    def on_lazer_stream(self, next_edition):
+        if lazer_next_picked(load_settings()) != next_edition:
+            change_settings(lazer_stream='next' if next_edition else 'tumthai')
+            self.refresh()
 
     def on_stable(self):
         if not (find_osu_wine() and find_osu_exe()):
@@ -1918,13 +1914,10 @@ def main():
             menu()
         elif args[0] == 'menu':
             menu()
-        elif args[0] == 'lazer' and not sys.stdin.isatty() and load_gtk() and \
-                lazer_needs_download(manifest(), load_settings()):
+        elif args[0] == 'lazer' and len(args) == 1 and not sys.stdin.isatty() and load_gtk() and \
+                lazer_needs_download(manifest(), load_settings(), next_edition=lazer_next_picked(load_settings())):
             # From the app menu with a download to do: show it in the window, which closes once TumThai starts.
             return run_gui(page='lazer', auto='lazer')
-        elif args[0] in ('lazer-next', 'lazer_next') and not sys.stdin.isatty() and load_gtk() and \
-                lazer_needs_download(manifest(), load_settings(), next_edition=True):
-            return run_gui(page='lazer_next', auto='lazer_next')
         elif args[0] in COMMANDS:
             COMMANDS[args[0]](args[1:])
         else:
