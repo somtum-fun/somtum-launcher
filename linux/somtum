@@ -51,7 +51,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.5'
+VERSION = '1.0.6'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
@@ -1708,7 +1708,13 @@ class LauncherWindow:
         self.icu_hint = self.spaced(self.label('', 'subtle', 'small'), 8)
         box.append(self.icu_hint)
 
-        box.append(self.label('ADVANCED', 'section'))
+        # Folded, like the Windows launcher's: open when logging is on, so it's plain that it is.
+        advanced = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        expander = Gtk.Expander(label='Advanced options', expanded=bool(settings.get('logging')))
+        expander.set_margin_top(16)
+        expander.set_child(advanced)
+        box.append(expander)
+        box, outer = advanced, box
         self.logging_box = self.spaced(Gtk.CheckButton(label='Record logs (for crash reports)'), 6)
         self.logging_box.set_active(bool(settings.get('logging')))
         self.logging_box.connect('toggled', lambda b: (change_settings(logging=b.get_active() or None),
@@ -1724,6 +1730,7 @@ class LauncherWindow:
         box.append(self.spaced(self.label(
             "Puts every log (the launcher's, the games', osu!'s and the legacy builds') in one zip on your Desktop, "
             'ready to send with a report. No passwords are in it.', 'subtle', 'small'), 4))
+        box = outer
 
         box.append(self.label('FILES', 'section'))
         box.append(self.spaced(self.label(ROOT, wrap=False), 6))

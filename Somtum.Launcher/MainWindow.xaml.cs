@@ -37,6 +37,9 @@ namespace Somtum.Launcher
             VersionText.Text += Paths.IsPortable ? " (portable)" : Installer.IsInstalledCopy ? string.Empty : " (not installed)";
             PatcherBox.IsChecked = settings.UsePatcher;
             LoggingBox.IsChecked = settings.Logging;
+            // Advanced starts folded, unless logging is on (so it's plain that it is).
+            if (settings.Logging)
+                OnAdvanced(null, null);
 
             // TumThai!Next used to have a tab of its own: it's TumThai's other stream now.
             if (settings.LastTab == "lazer_next")
@@ -339,6 +342,13 @@ namespace Somtum.Launcher
         }
 
         private async void OnRefresh(object sender, RoutedEventArgs e) => await LoadManifestAsync(true);
+
+        private void OnAdvanced(object sender, RoutedEventArgs e)
+        {
+            bool open = AdvancedPanel.Visibility != Visibility.Visible;
+            AdvancedPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            AdvancedButton.Content = open ? "Advanced options  ▴" : "Advanced options  ▾";
+        }
 
         private void OnLoggingToggle(object sender, RoutedEventArgs e)
         {
