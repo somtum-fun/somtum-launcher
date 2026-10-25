@@ -34,6 +34,10 @@ namespace Somtum.Launcher
 
             Installer.RefreshVersion();
 
+            Log.Start();
+            AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Info("CRASH " + args.ExceptionObject);
+            DispatcherUnhandledException += (_, args) => Log.Error("unhandled (window)", args.Exception);
+
             // One launcher at a time: a second one would fight over the same downloads.
             singleInstance = new Mutex(true, Server.SingleInstance, out var first);
             if (!first)

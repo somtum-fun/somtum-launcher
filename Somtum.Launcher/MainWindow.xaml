@@ -392,6 +392,16 @@
                             <Button Style="{StaticResource QuietButton}" Content="Check for updates" Margin="10,0,0,0" Click="OnRefresh"/>
                         </StackPanel>
 
+                        <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,16,0,2" Text="ADVANCED"/>
+                        <CheckBox x:Name="LoggingBox" Content="Record logs (for crash reports)" Checked="OnLoggingToggle" Unchecked="OnLoggingToggle"/>
+                        <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Legacy builds and stable's anti-cheat write logs while this is on, which helps us find what crashed. It can cost a little performance, so turn it off once you've sent your report. TumThai always keeps its own logs."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button Style="{StaticResource QuietButton}" Content="Export logs" Click="OnExportLogs"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Puts every log (the launcher's, TumThai's, osu!'s, the legacy builds' and Windows' error reports for them) in one zip on your Desktop, ready to send with a report. No passwords are in it."/>
+
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,16,0,2" Text="{x:Static svc:Server.NameCaps}"/>
                         <TextBlock>
                             <Hyperlink NavigateUri="{x:Static svc:Server.WebsiteUri}" RequestNavigate="OnLink"><Run Text="Website"/></Hyperlink>

@@ -45,6 +45,19 @@ namespace Somtum.Launcher.Services
             }
         }
 
+        /// <summary>The version of the TumThai <paramref name="stub"/> starts, for the logs.</summary>
+        public static string InstalledVersion(string stub)
+        {
+            try
+            {
+                return FileVersionInfo.GetVersionInfo(GameExe(stub)).ProductVersion ?? "unknown";
+            }
+            catch
+            {
+                return "unknown";
+            }
+        }
+
         private static bool InstallerCopyIs(bool next) => File.Exists(InstallerCopy) && IsNext(InstallerCopy) == next;
 
         /// <summary>The stream's TumThai to start, or null when it isn't installed.</summary>
@@ -95,7 +108,9 @@ namespace Somtum.Launcher.Services
         public static void Launch(bool next)
         {
             var exe = GetInstalledExe(next) ?? throw new InvalidOperationException($"{Name(next)} isn't installed yet.");
-            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false });
+            Log.Info($"Starting {Name(next)} {InstalledVersion(exe)}: {exe}");
+            // TumThai always keeps its own logs (its data folder's logs\): nothing to pass it.
+            Log.WatchExit(Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false }), Name(next));
         }
 
         internal static void TryDelete(string path)

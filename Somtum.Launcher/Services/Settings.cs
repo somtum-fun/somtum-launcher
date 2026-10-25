@@ -41,6 +41,12 @@ namespace Somtum.Launcher.Services
         /// which lets the "Client verified" toast arrive in order after the welcome notice).</summary>
         [DataMember(Name = "stable_first_launch_done")] public bool StableFirstLaunchDone { get; set; }
 
+        /// <summary>
+        /// Advanced → Record logs: the legacy builds and stable's pkms write logs (the launcher passes SOMTUM_LOG and
+        /// SOMTUM_LOG_DIR to what it starts), for a crash report. Off by default: it costs a little performance.
+        /// </summary>
+        [DataMember(Name = "logging")] public bool Logging { get; set; }
+
         /// <summary>Each installed legacy build: the download it came from (a new one means an update).</summary>
         [DataMember(Name = "legacy_installed")] public Dictionary<string, string> LegacyInstalled { get; set; }
 

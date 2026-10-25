@@ -27,6 +27,10 @@
 #   somtum set no-icu on|off                 TumThai without ICU: it starts where libicu is missing, but
 #                                            text, dates and sorting can come out wrong. Install ICU instead
 #                                            where you can (on NixOS, steam-run brings its own).
+#   somtum set logging on|off                the legacy builds and stable's anti-cheat write logs, for a crash
+#                                            report (it can cost a little performance; TumThai always logs)
+#
+#   somtum export-logs                       every log in one zip on your Desktop, ready to send with a report
 #
 # Everything comes from dl.somtum.fun/manifest.json, the list the website's download page uses too.
 # Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
@@ -47,7 +51,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.4'
+VERSION = '1.0.5'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
@@ -82,6 +86,10 @@ INSTALLED = os.path.join(BIN_DIR, DATA_NAME)
 APPS_DIR = os.path.join(DATA_HOME, 'applications')
 ICONS_DIR = os.path.join(DATA_HOME, 'icons', 'hicolor')
 CACHE_SECONDS = 30 * 60
+# The launcher's log (always) and, with Settings → Record logs on, the games' (legacy builds, stable's pkms).
+LOG_DIR = os.path.join(ROOT, 'logs')
+# TumThai's data folder (its logs\ is in it), and the one it had before 2026-10-25.
+LAZER_DATA_DIRS = ('TumThaiDev', 'osu-tumthai-dev') if SERVER == 'dev' else ('TumThai', 'osu-tumthai')
 
 GTK_HINT = ("For the launcher's window, install GTK 4 for Python:\n"
             "  Debian, Ubuntu, Mint:  sudo apt install python3-gi gir1.2-gtk-4.0\n"
@@ -281,8 +289,145 @@ def remove(path):
 
 def start(command, cwd=None, env=None):
     """Starts a game on its own, so closing the launcher (or its terminal) doesn't close it."""
+    log('Starting: ' + ' '.join(command))
     subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ── Logs ──────────────────────────────────────────────────────────────────────────────────────
+
+def log(line):
+    """One line in the launcher's log (logs/launcher.log), for a crash report. Never in the way of anything."""
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        path = os.path.join(LOG_DIR, 'launcher.log')
+        if os.path.exists(path) and os.path.getsize(path) > 2 * 1024 * 1024:
+            os.replace(path, os.path.join(LOG_DIR, 'launcher.old.log'))
+        with open(path, 'a') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + line.rstrip() + '\n')
+    except OSError:
+        pass
+
+
+def log_start():
+    distro = os_release()
+    log('-' * 64)
+    log(f'{APP_NAME} {VERSION} for {SERVER_NAME}')
+    log(f"System: {distro.get('PRETTY_NAME') or distro.get('NAME') or 'Linux'}, kernel {platform.release()}, "
+        f"{platform.machine()}, Python {platform.python_version()}")
+
+
+def game_env(env=None):
+    """What a Wine game is started with: with Record logs on, where it writes its log (pkms, the legacy builds)."""
+    env = dict(env if env is not None else os.environ)
+    if load_settings().get('logging'):
+        os.makedirs(LOG_DIR, exist_ok=True)
+        env['SOMTUM_LOG'] = '1'
+        env['SOMTUM_LOG_DIR'] = winepath(LOG_DIR)
+    return env
+
+
+def desktop_dir():
+    try:
+        found = subprocess.run(['xdg-user-dir', 'DESKTOP'], capture_output=True, text=True, timeout=5, check=False).stdout.strip()
+        if found and os.path.isdir(found) and found != os.path.expanduser('~'):
+            return found
+    except (OSError, subprocess.SubprocessError):
+        pass
+    desktop = os.path.expanduser('~/Desktop')
+    return desktop if os.path.isdir(desktop) else os.path.expanduser('~')
+
+
+def command_output(command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=10, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def system_summary():
+    settings = load_settings()
+    distro = os_release()
+    lines = [
+        f"Exported: {time.strftime('%Y-%m-%d %H:%M:%S %z')}",
+        f'Launcher: {APP_NAME} {VERSION} for {SERVER_NAME}',
+        f"System: {distro.get('PRETTY_NAME') or distro.get('NAME') or 'Linux'}, kernel {platform.release()}, {platform.machine()}",
+        f'Python: {platform.python_version()}',
+        f"Graphics: {'; '.join(l for l in command_output(['lspci']).splitlines() if 'VGA' in l or '3D' in l) or 'unknown'}",
+        f"Wine (system): {command_output(['wine', '--version']) or 'not found'}",
+        f"osu-winello's Wine: {'found' if find_osu_wine() else 'not found'}",
+        f"Wine for legacy: {settings.get('legacy_wine') or 'auto'}",
+        f"steam-run: {settings.get('steam_run') or 'auto'}; start without ICU: {'on' if settings.get('lazer_no_icu') else 'off'}",
+        f"Record logs: {'on' if settings.get('logging') else 'off'}",
+        f"{LAZER_NAME}: {settings.get('lazer_version') or 'not downloaded'}; {LAZER_NEXT_NAME}: {settings.get('lazer_next_version') or 'not downloaded'}",
+        f"Patcher: {settings.get('patcher_version') or 'not downloaded'}",
+        f"Legacy builds: {', '.join(sorted(os.listdir(LEGACY_DIR))) if os.path.isdir(LEGACY_DIR) else 'none'}",
+    ]
+    return '\n'.join(lines) + '\n'
+
+
+def export_logs(args=None):
+    """Every log in one zip on the Desktop: the launcher's, the games' (with Record logs on), TumThai's own,
+    osu!'s Logs folder and each legacy build's crash log, with a summary of the computer. No passwords."""
+    path = os.path.join(desktop_dir(), f"{DATA_NAME}-logs-{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    log('Exporting logs to ' + path)
+    cutoff = time.time() - 14 * 86400
+
+    def add(z, folder, into, recursive=True):
+        if not os.path.isdir(folder):
+            return
+        found = []
+        for base, dirs, files in os.walk(folder):
+            if not recursive:
+                dirs[:] = []
+            for name in files:
+                full = os.path.join(base, name)
+                try:
+                    if name.lower().endswith('.log') and os.path.getmtime(full) >= cutoff:
+                        found.append(full)
+                except OSError:
+                    pass
+        for full in sorted(found, key=os.path.getmtime, reverse=True)[:60]:
+            try:
+                size = os.path.getsize(full)
+                with open(full, 'rb') as f:
+                    if size > 8 * 1024 * 1024:
+                        f.seek(-8 * 1024 * 1024, os.SEEK_END)
+                    z.writestr(f'{into}/{os.path.relpath(full, folder)}', f.read())
+            except OSError as e:
+                log(f'Leaving {full} out of the logs: {e}')
+
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('system.txt', system_summary())
+        add(z, LOG_DIR, 'launcher')
+        for folder in LAZER_DATA_DIRS:
+            add(z, os.path.join(DATA_HOME, folder, 'logs'), f'tumthai/{folder}')
+        osu = find_osu_exe()
+        if osu and osu[1:3] == ':\\':
+            add(z, os.path.join(os.path.dirname(osu[2:].replace('\\', '/')), 'Logs'), 'stable')
+        if os.path.isdir(LEGACY_DIR):
+            for build in sorted(os.listdir(LEGACY_DIR)):
+                add(z, os.path.join(LEGACY_DIR, build), f'legacy/{build}', recursive=False)
+                add(z, os.path.join(LEGACY_DIR, build, 'Logs'), f'legacy/{build}')
+
+    show_in_files(path)
+    return f'Logs saved to {path}. Send that file with your report.'
+
+
+def show_in_files(path):
+    """Opens the file manager on the zip (selected where the file manager can), else on its folder."""
+    uri = 'file://' + urllib.request.pathname2url(path)
+    try:
+        if subprocess.run(['dbus-send', '--session', '--dest=org.freedesktop.FileManager1', '--type=method_call',
+                           '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1.ShowItems',
+                           f'array:string:{uri}', 'string:'], capture_output=True, timeout=5, check=False).returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        subprocess.Popen(['xdg-open', os.path.dirname(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
 
 
 def newer(version, than):
@@ -754,8 +899,10 @@ def stable(args):
     command = prefix + [wine, '--wine', winepath(patcher_exe), f'--launch-and-inject={osu_exe}']
     if with_patcher:
         command.append('--with-patcher')
-    result = subprocess.run(command, cwd=STABLE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    # Never say which part refused: one plain message and our Discord.
+    log('Starting stable: ' + ' '.join(command) + (' (recording logs)' if load_settings().get('logging') else ''))
+    result = subprocess.run(command, cwd=STABLE_DIR, env=game_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    # Never say which part refused: one plain message and our Discord. The code goes in the launcher's log.
+    log(f"Stable's starter finished, exit code {result.returncode}")
     if result.returncode != 0:
         raise Failure(f"Launch failed. Please try again, and if it keeps happening, ask on our Discord ({DISCORD}).")
     return 'osu! started.'
@@ -859,7 +1006,7 @@ def legacy(args):
     change_settings(last_legacy_build=last)
     start_otd_relay()
     say(f"Starting {last}...")
-    start(wine + [winepath(exe)], cwd=folder)
+    start(wine + [winepath(exe)], cwd=folder, env=game_env())
     return f'{last} started.'
 
 
@@ -1037,6 +1184,7 @@ def refresh_install(args=None):
 
 SET_HELP = ('somtum set steam-run auto|always|never   steam-run for the games (NixOS)\n'
             f'somtum set no-icu on|off                 start {LAZER_NAME} without ICU\n'
+            'somtum set logging on|off                the games write logs, for a crash report\n'
             'somtum set                               what they are now')
 
 
@@ -1046,6 +1194,7 @@ def show_settings():
     in_use = steam_run_in_use()
     say(f"steam-run: {settings.get('steam_run') or 'auto'}"
         + (f' (in use: {in_use})' if in_use else f' (found: {found}, not used)' if found else ' (not found)'))
+    say(f"logging:   {'on' if settings.get('logging') else 'off'}")
     say(f"no-icu:    {'on' if settings.get('lazer_no_icu') else 'off'}"
         + ('' if settings.get('lazer_no_icu') else f" (ICU {'found' if not icu_missing() else 'not found'})"))
     if is_nixos():
@@ -1065,6 +1214,11 @@ def set_setting(args):
         change_settings(steam_run=None if value == 'auto' else value)
         if value != 'never' and not find_steam_run():
             say(STEAM_RUN_HELP + '\n')
+    elif key == 'logging':
+        if value not in ('on', 'off'):
+            raise Failure('logging: on or off.\n\n' + SET_HELP)
+        change_settings(logging=True if value == 'on' else None)
+        log('Record logs: ' + value)
     elif key == 'no-icu':
         if value not in ('on', 'off'):
             raise Failure('no-icu: on or off.\n\n' + SET_HELP)
@@ -1554,6 +1708,23 @@ class LauncherWindow:
         self.icu_hint = self.spaced(self.label('', 'subtle', 'small'), 8)
         box.append(self.icu_hint)
 
+        box.append(self.label('ADVANCED', 'section'))
+        self.logging_box = self.spaced(Gtk.CheckButton(label='Record logs (for crash reports)'), 6)
+        self.logging_box.set_active(bool(settings.get('logging')))
+        self.logging_box.connect('toggled', lambda b: (change_settings(logging=b.get_active() or None),
+                                                        log('Record logs: ' + ('on' if b.get_active() else 'off'))))
+        box.append(self.logging_box)
+        logging_note = self.label(
+            "The legacy builds and stable's anti-cheat write logs while this is on, which helps us find what crashed. "
+            "It can cost a little performance, so turn it off once you've sent your report. "
+            f'{LAZER_NAME} always keeps its own logs.', 'subtle', 'small')
+        logging_note.set_margin_start(28)
+        box.append(logging_note)
+        box.append(self.spaced(self.row(self.quiet('Export logs', lambda: self.run(export_logs))), 8))
+        box.append(self.spaced(self.label(
+            "Puts every log (the launcher's, the games', osu!'s and the legacy builds') in one zip on your Desktop, "
+            'ready to send with a report. No passwords are in it.', 'subtle', 'small'), 4))
+
         box.append(self.label('FILES', 'section'))
         box.append(self.spaced(self.label(ROOT, wrap=False), 6))
         self.install_button = self.quiet('Add to app menu', self.on_install)
@@ -1771,8 +1942,11 @@ class LauncherWindow:
                 result = func(*args)
                 self.GLib.idle_add(self.finished, None, result, done)
             except Failure as e:
+                log('Shown: ' + str(e))
                 self.GLib.idle_add(self.finished, str(e), None, None)
             except Exception as e:  # shown, not a crash of the window
+                import traceback
+                log('ERROR: ' + traceback.format_exc())
                 self.GLib.idle_add(self.finished, f'Something went wrong: {e}', None, None)
         threading.Thread(target=work, daemon=True).start()
 
@@ -1884,7 +2058,7 @@ class LauncherWindow:
 
 COMMANDS = {'lazer': lazer, 'lazer-next': lazer_next, 'lazer_next': lazer_next, 'stable': stable,
             'legacy': legacy, 'update': update, 'install': install, 'refresh-install': refresh_install,
-            'set': set_setting, 'otd-relay': otd_relay}
+            'set': set_setting, 'otd-relay': otd_relay, 'export-logs': lambda args: say(export_logs(args))}
 
 
 def main():
@@ -1898,6 +2072,10 @@ def main():
     if args and args[0] in ('-v', '--version'):
         say(f'{APP_NAME} {VERSION}')
         return 0
+    if not args or args[0] != 'otd-relay':
+        log_start()
+        if args:
+            log('Command: somtum ' + ' '.join(args))
     try:
         refresh_install()
     except Exception:
@@ -1923,6 +2101,7 @@ def main():
         else:
             raise Failure(f'Unknown command "{args[0]}". Try: somtum --help')
     except Failure as e:
+        log('Shown: ' + str(e))
         tell(str(e), error=True)
         return 1
     except KeyboardInterrupt:

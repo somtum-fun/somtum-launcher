@@ -157,7 +157,7 @@ namespace Somtum.Launcher.Services
         /// mechanism) deadlocks against osu!'s loader on Wine, so on Wine we route the launch
         /// through somtum-patcher.exe instead, which has a --launch-and-inject headless mode
         /// that HoLLy-injects the managed runtime (and the runtime LoadLibrary's pkms in-process).</summary>
-        private static bool IsWine()
+        internal static bool IsWine()
         {
             try
             {
@@ -168,7 +168,7 @@ namespace Somtum.Launcher.Services
         }
 
         /// <summary>Starts osu! through the injector and waits until it has attached (it exits then).</summary>
-        public static async Task LaunchAsync(string osuPath, bool withPatcher)
+        public static async Task LaunchAsync(string osuPath, bool withPatcher, Settings settings)
         {
             // osu!stable writes a `.require_update` marker next to osu!.exe when it decides the
             // install needs ppy's updater to run on the next launch — triggered by a corrupt file,
@@ -212,6 +212,10 @@ namespace Somtum.Launcher.Services
                 CreateNoWindow = true,
             };
 
+            // With "Record logs" on, pkms (in osu!) writes its log: osu! is started by the injector, and gets this.
+            Log.PassTo(start, settings);
+            Log.Info($"Starting stable{(withPatcher ? " with the patcher" : "")}{(useWinePath ? " (Wine: through the patcher)" : "")}{(settings.Logging ? " (recording logs)" : "")}: {osuPath}");
+
             int exitCode;
             using (var injector = Process.Start(start) ?? throw new LaunchFailedException())
             {
@@ -220,7 +224,9 @@ namespace Somtum.Launcher.Services
                 exitCode = injector.ExitCode;
             }
 
-            // Never say which part refused: the player gets one plain message and our Discord.
+            // Never say which part refused: the player gets one plain message and our Discord. The code goes in the
+            // launcher's log, for staff.
+            Log.Info($"Stable's starter finished, exit code {exitCode}");
             if (exitCode != 0) throw new LaunchFailedException();
         }
     }

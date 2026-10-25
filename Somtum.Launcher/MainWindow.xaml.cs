@@ -36,6 +36,7 @@ namespace Somtum.Launcher
             SettingsDataPath.Text = Paths.Root;
             VersionText.Text += Paths.IsPortable ? " (portable)" : Installer.IsInstalledCopy ? string.Empty : " (not installed)";
             PatcherBox.IsChecked = settings.UsePatcher;
+            LoggingBox.IsChecked = settings.Logging;
 
             // TumThai!Next used to have a tab of its own: it's TumThai's other stream now.
             if (settings.LastTab == "lazer_next")
@@ -237,7 +238,7 @@ namespace Somtum.Launcher
                 await StableClient.PrepareAsync(manifest, settings, DownloadProgress(), token);
 
                 SetStatus("Starting osu!...");
-                await StableClient.LaunchAsync(osu, settings.UsePatcher);
+                await StableClient.LaunchAsync(osu, settings.UsePatcher, settings);
                 Launched("osu!");
             });
         }
@@ -317,7 +318,7 @@ namespace Somtum.Launcher
                 settings.Save();
 
                 SetStatus($"Starting {item.Build}...");
-                LegacyClient.Launch(item.Build);
+                LegacyClient.Launch(item.Build, settings);
                 Launched(item.Build);
             });
             RefreshLegacy();
@@ -338,6 +339,24 @@ namespace Somtum.Launcher
         }
 
         private async void OnRefresh(object sender, RoutedEventArgs e) => await LoadManifestAsync(true);
+
+        private void OnLoggingToggle(object sender, RoutedEventArgs e)
+        {
+            settings.Logging = LoggingBox.IsChecked == true;
+            settings.Save();
+            Log.Info("Record logs: " + (settings.Logging ? "on" : "off"));
+        }
+
+        private async void OnExportLogs(object sender, RoutedEventArgs e)
+        {
+            await Run(async token =>
+            {
+                SetStatus("Collecting the logs...");
+                var path = await Task.Run(() => LogExport.Create(settings), token);
+                SetStatus($"Logs saved to {path}. Send that file with your report.");
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            });
+        }
 
         private void OnLink(object sender, RequestNavigateEventArgs e)
         {
@@ -374,10 +393,12 @@ namespace Somtum.Launcher
             }
             catch (LaunchFailedException ex)
             {
+                Log.Error("launch", ex);
                 SetStatus(ex.Message, true);
             }
             catch (Exception ex)
             {
+                Log.Error("job", ex);
                 SetStatus(ex.Message, true);
             }
             finally
@@ -434,6 +455,8 @@ namespace Somtum.Launcher
             }
             StatusText.Text = text;
             StatusText.Foreground = (Brush)FindResource(error ? "Error" : "Muted");
+            if (error)
+                Log.Info("Shown: " + text);
         }
 
         private static string Mb(long bytes) => $"{bytes / 1048576.0:0} MB";

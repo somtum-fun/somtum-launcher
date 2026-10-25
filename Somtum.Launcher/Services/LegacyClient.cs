@@ -75,10 +75,13 @@ namespace Somtum.Launcher.Services
             return false;
         }
 
-        public static void Launch(string build)
+        public static void Launch(string build, Settings settings)
         {
             var exe = ExePath(build);
-            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false });
+            var start = new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false };
+            Log.PassTo(start, settings);
+            Log.Info($"Starting legacy {build}{(settings.Logging ? " (recording logs)" : "")}: {exe}");
+            Log.WatchExit(Process.Start(start), build);
         }
 
         public static void OpenFolder(string build) =>
