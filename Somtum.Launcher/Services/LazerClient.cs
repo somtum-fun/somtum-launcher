@@ -81,6 +81,7 @@ namespace Somtum.Launcher.Services
             var setup = release?.WindowsInstaller ?? throw new InvalidOperationException($"{Name(next)} isn't in the download list right now.");
             var exe = Path.Combine(Paths.Downloads, next ? "TumThaiNext-Setup.exe" : "TumThai-Setup.exe");
 
+            Log.Info($"Downloading {Name(next)}: {setup.Url}");
             await Http.DownloadAsync(setup.Url, setup.Size, exe, download, token).ConfigureAwait(false);
             try
             {

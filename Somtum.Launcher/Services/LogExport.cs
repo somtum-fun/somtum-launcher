@@ -172,8 +172,10 @@ namespace Somtum.Launcher.Services
 
         /// <summary>
         /// Windows' Application log entries about osu!, TumThai, pkms or the launcher from the last two weeks:
-        /// ".NET Runtime" (an exception nothing caught, a .NET that's missing or broken) and "Application Error"
-        /// (a crash, with the module that crashed), which is often all there is when a game closes at start.
+        /// ".NET Runtime" (an exception nothing caught, a .NET that's missing or broken), "Application Error"
+        /// (a crash, with the module that crashed) and "Windows Error Reporting" (CLR20r3: a 2008-2013 build's .NET
+        /// exception, with its type, even when it happened before the game's own code ran), which is often all there
+        /// is when a game closes at start.
         /// </summary>
         private static string WindowsErrors()
         {
@@ -201,10 +203,18 @@ namespace Somtum.Launcher.Services
                             break;
                         if (entry.EntryType != EventLogEntryType.Error && entry.EntryType != EventLogEntryType.Warning)
                             continue;
-                        if (entry.Source != ".NET Runtime" && entry.Source != "Application Error" && entry.Source != "Application Hang")
+                        if (entry.Source != ".NET Runtime" && entry.Source != "Application Error" && entry.Source != "Application Hang"
+                            && entry.Source != "Windows Error Reporting")
                             continue;
                         string message = entry.Message ?? string.Empty;
-                        if (!crash_programs.Any(p => message.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0))
+                        // Windows can't always format an entry (it shows "%9", "%10"...): the values are still there.
+                        string values = entry.ReplacementStrings != null ? string.Join(" | ", entry.ReplacementStrings) : string.Empty;
+                        if (message.Contains("%9") || message.Contains("%1") || message.Length == 0)
+                            message += Environment.NewLine + "Values: " + values;
+                        else if (entry.Source == "Windows Error Reporting")
+                            // CLR20r3 (a .NET 2.0-3.5 crash): its P1-P10 are the exception type, method and module.
+                            message += Environment.NewLine + "Values: " + values;
+                        if (!crash_programs.Any(p => (message + values).IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0))
                             continue;
 
                         found++;

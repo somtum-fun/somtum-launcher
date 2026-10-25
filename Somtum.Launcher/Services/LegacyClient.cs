@@ -29,6 +29,7 @@ namespace Somtum.Launcher.Services
         public static async Task InstallAsync(LegacyBuild entry, Settings settings, IProgress<DownloadProgress> download, IProgress<double> extract, CancellationToken token)
         {
             var zip = Path.Combine(Paths.Downloads, entry.Build + ".zip");
+            Log.Info($"Downloading legacy {entry.Build}: {entry.Url}");
             await Http.DownloadAsync(entry.Url, entry.Size, zip, download, token).ConfigureAwait(false);
             try
             {
@@ -42,6 +43,7 @@ namespace Somtum.Launcher.Services
             if (!IsInstalled(entry.Build))
                 throw new IOException("The download didn't have osu!.exe in it.");
 
+            Log.Info($"Installed legacy {entry.Build}");
             settings.LegacyInstalled[entry.Build] = entry.Url;
             settings.Save();
         }

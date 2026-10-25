@@ -85,6 +85,7 @@ namespace Somtum.Launcher.Services
             if (patcher?.Url != null && (patcher.Version != settings.PatcherVersion || !File.Exists(PatcherPath)))
             {
                 var download = Path.Combine(Paths.Downloads, patcher_name);
+                Log.Info($"Downloading the Somtum Patcher {patcher.Version}: {patcher.Url}");
                 await Http.DownloadAsync(patcher.Url, patcher.Size, download, progress, token).ConfigureAwait(false);
                 Paths.Ensure(Paths.Stable);
                 if (File.Exists(PatcherPath)) File.Delete(PatcherPath);
