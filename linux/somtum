@@ -38,6 +38,7 @@
 # somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.
 
 import base64
+import glob
 import json
 import os
 import platform
@@ -51,7 +52,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.6'
+VERSION = '1.0.7'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
@@ -864,6 +865,46 @@ def otd_relay(args):
     finally:
         close_server()
     return None
+
+
+# osu!.db's ban flag. When a server answers a login with -3 ("You are banned"), osu! saves "no logins" at
+# byte 8 (0 = locked, 1 = fine) and stays locked on every server for a day. Older files have no such flag:
+# byte 8 is something else there. Clearing it only changes this computer: a ban on a server stays.
+OSU_DB_FLAG_FROM = 20121023
+OSU_DB_FLAG_OFFSET = 8
+
+
+def osu_db_flagged(path):
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(OSU_DB_FLAG_OFFSET + 1)
+    except OSError:
+        return False
+    return (len(head) > OSU_DB_FLAG_OFFSET and int.from_bytes(head[:4], 'little') >= OSU_DB_FLAG_FROM
+            and head[OSU_DB_FLAG_OFFSET] == 0)
+
+
+def find_ban_flags():
+    """Every osu!.db with the flag set: osu-winello's, other osu folders in ~/.local/share, the legacy builds."""
+    folders = glob.glob(os.path.join(glob.escape(os.path.expanduser('~/.local/share')), 'osu*'))
+    if os.path.isdir(LEGACY_DIR):
+        folders += [os.path.join(LEGACY_DIR, build) for build in os.listdir(LEGACY_DIR)]
+    osu_exe = find_osu_exe()
+    if osu_exe and osu_exe[:2].upper() == 'Z:':  # osu-winello maps / to Z:
+        folders.append(os.path.dirname(osu_exe[2:].replace('\\', '/')))
+    paths = {os.path.realpath(os.path.join(folder, 'osu!.db')) for folder in folders}
+    return sorted(path for path in paths if osu_db_flagged(path))
+
+
+def clear_ban_flag(path):
+    """Clears the flag, keeping the file as it was in osu!.db.bak."""
+    if not osu_db_flagged(path):
+        return
+    shutil.copy2(path, path + '.bak')
+    with open(path, 'r+b') as f:
+        f.seek(OSU_DB_FLAG_OFFSET)
+        f.write(b'\x01')
+    log(f'Ban flag cleared in {path}')
 
 
 def stable(args):
@@ -1730,6 +1771,14 @@ class LauncherWindow:
         box.append(self.spaced(self.label(
             "Puts every log (the launcher's, the games', osu!'s and the legacy builds') in one zip on your Desktop, "
             'ready to send with a report. No passwords are in it.', 'subtle', 'small'), 4))
+        self.ban_flagged = []
+        self.clear_ban_button = self.quiet('Remove the ban flag', self.on_clear_ban_flag)
+        self.clear_ban_button.set_visible(False)
+        box.append(self.spaced(self.row(self.quiet('Check for a ban flag', self.on_check_ban_flag), self.clear_ban_button), 14))
+        box.append(self.spaced(self.label(
+            "A server's ban makes osu! refuse to log in anywhere for a day. If you want to play on another server, "
+            'this finds that flag in osu!.db and removes it. It only changes your computer: a ban on a server stays. '
+            'osu!.db is backed up first, as osu!.db.bak.', 'subtle', 'small'), 4))
         box = outer
 
         box.append(self.label('FILES', 'section'))
@@ -1988,6 +2037,27 @@ class LauncherWindow:
         if lazer_next_picked(load_settings()) != next_edition:
             change_settings(lazer_stream='next' if next_edition else 'tumthai')
             self.refresh()
+
+    def on_check_ban_flag(self):
+        def found(paths):
+            self.ban_flagged = paths
+            self.clear_ban_button.set_visible(bool(paths))
+            self.set_status(f'Found a ban flag in {len(paths)} osu! folder(s). Press Remove the ban flag to clear it.'
+                            if paths else 'No ban flag found.')
+        self.run(find_ban_flags, done=found)
+
+    def on_clear_ban_flag(self):
+        def clear(paths):
+            if subprocess.run(['pgrep', '-f', r'osu!\.exe'], capture_output=True).returncode == 0:
+                raise Failure('Close osu! first: it writes osu!.db again when it exits.')
+            for path in paths:
+                clear_ban_flag(path)
+            return f'Ban flag removed from {len(paths)} osu! folder(s). A backup is next to each, as osu!.db.bak.'
+
+        def cleared(_):
+            self.ban_flagged = []
+            self.clear_ban_button.set_visible(False)
+        self.run(clear, (self.ban_flagged,), done=cleared)
 
     def on_stable(self):
         if not (find_osu_wine() and find_osu_exe()):

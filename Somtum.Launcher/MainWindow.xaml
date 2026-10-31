@@ -404,6 +404,13 @@
                         </StackPanel>
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Text="Puts every log (the launcher's, TumThai's, osu!'s, the legacy builds' and Windows' error reports for them) in one zip on your Desktop, ready to send with a report. No passwords are in it."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                            <Button Style="{StaticResource QuietButton}" Content="Check for a ban flag" Click="OnCheckBanFlag"/>
+                            <Button x:Name="ClearBanFlagButton" Style="{StaticResource QuietButton}" Content="Remove the ban flag" Margin="10,0,0,0"
+                                    Visibility="Collapsed" Click="OnClearBanFlag"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="A server's ban makes osu! refuse to log in anywhere for a day. If you want to play on another server, this finds that flag in osu!.db and removes it. It only changes your computer: a ban on a server stays. osu!.db is backed up first, as osu!.db.bak."/>
                         </StackPanel>
 
                         <TextBlock Style="{StaticResource Subtle}" FontSize="12" Margin="0,16,0,2" Text="{x:Static svc:Server.NameCaps}"/>

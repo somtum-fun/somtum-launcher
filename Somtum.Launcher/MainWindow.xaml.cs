@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -365,6 +366,39 @@ namespace Somtum.Launcher
                 var path = await Task.Run(() => LogExport.Create(settings), token);
                 SetStatus($"Logs saved to {path}. Send that file with your report.");
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            });
+        }
+
+        private List<string> banFlagged = new List<string>();
+
+        private async void OnCheckBanFlag(object sender, RoutedEventArgs e)
+        {
+            await Run(async token =>
+            {
+                SetStatus("Looking for a ban flag...");
+                banFlagged = await Task.Run(() => OsuDatabase.FindFlagged(settings), token);
+                ClearBanFlagButton.Visibility = banFlagged.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                SetStatus(banFlagged.Count > 0
+                    ? $"Found a ban flag in {banFlagged.Count} osu! folder(s). Press Remove the ban flag to clear it."
+                    : "No ban flag found.");
+            });
+        }
+
+        private async void OnClearBanFlag(object sender, RoutedEventArgs e)
+        {
+            await Run(async token =>
+            {
+                if (StableClient.IsOsuRunning())
+                {
+                    SetStatus("Close osu! first: it writes osu!.db again when it exits.", true);
+                    return;
+                }
+
+                await Task.Run(() => banFlagged.ForEach(OsuDatabase.Clear), token);
+                var count = banFlagged.Count;
+                banFlagged = new List<string>();
+                ClearBanFlagButton.Visibility = Visibility.Collapsed;
+                SetStatus($"Ban flag removed from {count} osu! folder(s). A backup is next to each, as osu!.db.bak.");
             });
         }
 
