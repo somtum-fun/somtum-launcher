@@ -60,7 +60,7 @@ import zipfile
 # installed side by side. The download publisher writes the dev copy with this line changed.
 SERVER = 'somtum'
 # somtum.fun and the development server release on their own numbers.
-VERSION = '1.0.8' if SERVER == 'dev' else '1.0.3'
+VERSION = '1.0.9' if SERVER == 'dev' else '1.0.4'
 if SERVER == 'dev':
     SERVER_NAME, APP_NAME, LAZER_NAME, LAZER_NEXT_NAME, DATA_NAME = 'blueskychan.dev', 'Somtum Launcher Dev', 'TumThai Dev', 'TumThai!Next Dev', 'somtum-dev'
     APP_ID, LAZER_ID, LAZER_NEXT_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.LauncherDev', 'fun.somtum.TumThaiDev', 'fun.somtum.TumThaiNextDev', 'somtum-launcher-dev', 'tumthai-dev'
@@ -890,9 +890,18 @@ def osu_db_flagged(path):
 
 def find_ban_flags():
     """Every osu!.db with the flag set: osu-winello's, other osu folders in ~/.local/share, the legacy builds."""
-    folders = glob.glob(os.path.join(glob.escape(os.path.expanduser('~/.local/share')), 'osu*'))
+    # osu-winello keeps osu! one folder down, in osu-wine/osu!; its own files say where if it was moved.
+    share = glob.escape(os.path.expanduser('~/.local/share'))
+    data = glob.escape(DATA_HOME)
+    folders = [folder for root in {share, data} for pattern in ('osu*', os.path.join('osu*', '*'))
+               for folder in glob.glob(os.path.join(root, pattern))]
     if os.path.isdir(LEGACY_DIR):
         folders += [os.path.join(LEGACY_DIR, build) for build in os.listdir(LEGACY_DIR)]
+    try:
+        with open(os.path.join(DATA_HOME, 'osuconfig', 'osupath')) as f:
+            folders.append(f.read().strip())
+    except OSError:
+        pass
     osu_exe = find_osu_exe()
     if osu_exe and osu_exe[:2].upper() == 'Z:':  # osu-winello maps / to Z:
         folders.append(os.path.dirname(osu_exe[2:].replace('\\', '/')))
