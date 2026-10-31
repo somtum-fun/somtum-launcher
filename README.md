@@ -5,6 +5,19 @@ One program to play on [somtum.fun](https://osu.blueskychan.dev): **TumThai** (o
 
 > somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.
 
+## From a terminal
+
+Advanced options work without the window:
+
+| | Windows | Linux |
+|---|---|---|
+| Find the ban flag in `osu!.db` | `somtum-launcher.exe --ban-flag` | `somtum ban-flag` |
+| Remove it (keeps `osu!.db.bak`) | `somtum-launcher.exe --ban-flag --remove` | `somtum ban-flag --remove` |
+| Export logs | `somtum-launcher.exe --export-logs` | `somtum export-logs` |
+| Record logs | `somtum-launcher.exe --logging on\|off` | `somtum set logging on\|off` |
+
+On Windows the prompt comes back before the output: use `start /wait somtum-launcher.exe ...` in cmd to wait for it.
+
 ## What it does
 
 | Tab | Play does |

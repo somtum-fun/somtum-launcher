@@ -16,6 +16,13 @@ namespace Somtum.Launcher
 
         private void OnStartup(object sender, StartupEventArgs e)
         {
+            // Advanced options from a terminal: no window.
+            if (Cli.IsCommand(e.Args))
+            {
+                Shutdown(Cli.Run(e.Args));
+                return;
+            }
+
             // The installer is this program: SomtumLauncher-Setup.exe (or --install) installs, --uninstall
             // (from Windows' installed apps) uninstalls.
             if (e.Args.Contains("--uninstall"))

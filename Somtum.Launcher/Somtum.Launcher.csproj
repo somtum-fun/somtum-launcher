@@ -8,7 +8,7 @@
     <RootNamespace>Somtum.Launcher</RootNamespace>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.9</Version>
+    <Version>1.0.3</Version>
     <Product>Somtum Launcher</Product>
     <Company>somtum.fun</Company>
     <Copyright>Copyright (c) 2026 blueskychan-dev, somtum.fun &amp; sundeiii</Copyright>
@@ -24,6 +24,8 @@
   <PropertyGroup Condition="'$(SomtumServer)' == 'dev'">
     <DefineConstants>$(DefineConstants);SOMTUM_DEV</DefineConstants>
     <Product>Somtum Launcher Dev</Product>
+    <!-- somtum.fun and the development server release on their own numbers. -->
+    <Version>1.0.10</Version>
   </PropertyGroup>
 
   <ItemGroup>

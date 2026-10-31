@@ -31,6 +31,9 @@
 #                                            report (it can cost a little performance; TumThai always logs)
 #
 #   somtum export-logs                       every log in one zip on your Desktop, ready to send with a report
+#   somtum ban-flag [--remove]               finds (or removes) the flag a server's ban leaves in osu!.db, which
+#                                            stops osu! logging in on any server for a day; a ban on a server
+#                                            stays. osu!.db is kept as osu!.db.bak
 #
 # Everything comes from dl.somtum.fun/manifest.json, the list the website's download page uses too.
 # Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
@@ -52,11 +55,12 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = '1.0.7'
 # Which server this copy plays on: 'somtum' (somtum.fun), or 'dev': Somtum Launcher Dev for the development
 # server (blueskychan.dev), with its own folders, command, menu entries and TumThai Dev, so both can be
 # installed side by side. The download publisher writes the dev copy with this line changed.
 SERVER = 'somtum'
+# somtum.fun and the development server release on their own numbers.
+VERSION = '1.0.8' if SERVER == 'dev' else '1.0.3'
 if SERVER == 'dev':
     SERVER_NAME, APP_NAME, LAZER_NAME, LAZER_NEXT_NAME, DATA_NAME = 'blueskychan.dev', 'Somtum Launcher Dev', 'TumThai Dev', 'TumThai!Next Dev', 'somtum-dev'
     APP_ID, LAZER_ID, LAZER_NEXT_ID, ICON_LAUNCHER, ICON_LAZER = 'fun.somtum.LauncherDev', 'fun.somtum.TumThaiDev', 'fun.somtum.TumThaiNextDev', 'somtum-launcher-dev', 'tumthai-dev'
@@ -907,6 +911,31 @@ def clear_ban_flag(path):
     log(f'Ban flag cleared in {path}')
 
 
+def ban_flag(args):
+    """`somtum ban-flag [--remove]`; from the menu (no args) it asks before removing."""
+    unknown = [a for a in args if a != '--remove']
+    if unknown:
+        raise Failure(f'Unknown option "{unknown[0]}". Use: somtum ban-flag [--remove]')
+    paths = find_ban_flags()
+    if not paths:
+        say('No ban flag found.')
+        return
+    for path in paths:
+        say(f'Ban flag found in {path}')
+    remove = '--remove' in args
+    if not remove and sys.stdin.isatty():
+        remove = input('Remove it? [y/N] ').strip().lower() in ('y', 'yes')
+    elif not remove:
+        say('To remove it: somtum ban-flag --remove')
+    if not remove:
+        return
+    if subprocess.run(['pgrep', '-f', r'osu!\.exe'], capture_output=True).returncode == 0:
+        raise Failure('Close osu! first: it writes osu!.db again when it exits.')
+    for path in paths:
+        clear_ban_flag(path)
+    say('Done. A backup is next to each, as osu!.db.bak.')
+
+
 def stable(args):
     start_otd_relay()
     wine = osu_wine()
@@ -1276,14 +1305,14 @@ def menu():
     choices = [('lazer', f'{LAZER_NAME} (lazer)'), ('lazer-next', f"{LAZER_NEXT_NAME} (TumThai's performance stream)"),
                ('stable', 'osu!(stable), with the Relax/Autopilot patcher'),
                ('stable-plain', 'osu!(stable), without the patcher'), ('legacy', 'Legacy client (2008-2015)'),
-               ('update', 'Update this launcher')]
+               ('update', 'Update this launcher'), ('ban-flag', 'Check for a ban flag')]
     if ZENITY:
         rows = []
         for key, label in choices:
             rows += [key, label]
         result = subprocess.run(['zenity', '--list', f'--title={APP_NAME}', f'--text={SERVER_NAME} · launcher {VERSION}',
                                  '--column=', '--column=Play', '--hide-column=1', '--print-column=1',
-                                 '--width=440', '--height=330'] + rows, capture_output=True, text=True)
+                                 '--width=440', '--height=370'] + rows, capture_output=True, text=True)
         choice = result.stdout.strip()
     else:
         say(f'{APP_NAME} {VERSION} · {SERVER_NAME}\n')
@@ -2135,7 +2164,8 @@ class LauncherWindow:
 
 COMMANDS = {'lazer': lazer, 'lazer-next': lazer_next, 'lazer_next': lazer_next, 'stable': stable,
             'legacy': legacy, 'update': update, 'install': install, 'refresh-install': refresh_install,
-            'set': set_setting, 'otd-relay': otd_relay, 'export-logs': lambda args: say(export_logs(args))}
+            'set': set_setting, 'otd-relay': otd_relay, 'export-logs': lambda args: say(export_logs(args)),
+            'ban-flag': ban_flag}
 
 
 def main():
