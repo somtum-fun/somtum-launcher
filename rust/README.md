@@ -1,12 +1,16 @@
 # Somtum Launcher (Rust)
 
 The launcher's rewrite (plan: [`../docs/REWRITE_PLAN.md`](../docs/REWRITE_PLAN.md)). One binary, no Python, GTK
-or pip. Today it is the Linux launcher's command line, ported from `../linux/somtum` with the same commands,
-settings file, folders and app menu entries, so it can replace the script in place. Not shipped yet: the
-window (iced) comes before the first release, and Windows after that.
+or pip: the Linux launcher (`../linux/somtum`) with the same window, commands, settings file, folders and app menu
+entries, so it replaces the script in place. Windows comes after the Linux release.
 
 What's new against the Python script: downloads carry on after an interruption, and are checked against the
 manifest's `sha256` when it has one.
+
+## Release build
+
+`./build.sh` on somtum-build: tests, clippy, then somtum.fun + Dev for x86_64 and aarch64 against glibc 2.28
+(cargo-zigbuild), and `../linux/bootstrap.py` per server, into `~/.cache/somtum-dist/launcher[-dev]/`.
 
 ## Build (on somtum-build, never on the blueskychan VM)
 
@@ -31,3 +35,7 @@ ssh somtum-build 'cd launcher-rs/rust && cargo test && cargo clippy --release --
 | `stable.rs` | stable through osu-winello and the Patcher, OpenTabletDriver relay, osu!.db ban flag |
 | `install.rs` | Self-update, `~/.local/bin`, icons and app menu entries |
 | `logs.rs` | `logs/launcher.log`, `export-logs` |
+| `gui.rs` | The window (iced, tiny-skia): rail, TumThai / Stable / Legacy / Settings, status and progress |
+| `assets/` | Fira Sans SemiBold (SIL Open Font License, `OFL.txt`) for headings |
+
+Testing: `SOMTUM_MANIFEST_URL` points the launcher (and the bootstrap) at another manifest.

@@ -5,7 +5,7 @@ Private: it names the anti-cheat, so it lives here and not in the public `somtum
 
 ## Status (2026-11-07)
 
-- Step 1 (counting XP / 7 / 8 players): **not done**, needs the owner's OK to read somtum.fun's data (prod).
+- Step 1: owner (2026-11-07): **no one plays on Windows XP yet**, so Classic waits until someone does.
 - Step 2: **done on somtum-build, not published yet.** `publish.py` writes `sha256` next to every `size` and
   refuses to write a manifest with a download missing either (backup: `publish.py.bak-20261107-sha256`).
   Checked with a dry run into a temporary folder. The schema is `docs/manifest.schema.json`.
@@ -13,7 +13,20 @@ Private: it names the anti-cheat, so it lives here and not in the public `somtum
   menu entries; downloads resume and check `sha256`. 8 unit tests; smoke-tested against dl.blueskychan.dev
   (list, legacy download/unpack/start with a stand-in Wine, interrupted TumThai download resumed, update,
   install, ban-flag, export-logs). 2.2 MB, needs only glibc.
-- Next: the iced window (step 4), an old-glibc / aarch64 build (`cargo-zigbuild`), then a Linux 2.0.0 on dev.
+- Step 4: **the window is done** (iced 0.13, software rendering: no GPU driver, GTK or Python). Same layout, colours
+  and pages as the GTK window; downloads show progress and can be cancelled; `somtum lazer` from the app menu
+  opens the window when there's a download to do. Checked under Xvfb with screenshots and clicks.
+  `rust/build.sh` (somtum-build) builds somtum.fun + Dev, x86_64 + aarch64, against glibc 2.28 (runs on Debian 10,
+  Ubuntu 20.04, Fedora 41; ~8 MB, needs only glibc), plus `linux/bootstrap.py` per server.
+- **Release design (not released yet):** `self.linux_x64` is what every Python launcher updates to (on ARM too) and
+  what the download page runs (`python3 somtum-linux-<v> install`), so from 2.0 it is `linux/bootstrap.py`: it fetches
+  `self.linux_x86_64` / `self.linux_aarch64` (the Rust binaries; size + sha256 checked), puts it in its own place
+  and runs it. Tested: `python3 somtum-linux-2.0.0 install` ends with the Rust launcher in ~/.local/bin and the menu
+  entries. `publish.py` has `LAUNCHER_LINUX_RUST` (False = the Python script as before); dry runs of both match.
+- To release on dev: on somtum-build `cd ~/launcher-rs/rust && ./build.sh`, set `LAUNCHER_LINUX_RUST = True` and the dev
+  `LAUNCHER_LINUX_VERSION = '2.0.0'` in publish.py, publish dev. Later, the download page can offer the binary directly
+  (`chmod +x` + `./somtum-linux-... install`) instead of the python3 line.
+- Then: Windows on the Rust launcher (step 5).
 
 ## Why
 

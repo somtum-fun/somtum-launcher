@@ -33,11 +33,13 @@ const ICONS: [(&str, [&[u8]; 3]); 2] = [
 ];
 const SIZES: [u32; 3] = [48, 128, 256];
 
+/// This launcher's entry in the manifest's `self`. (`linux_x64` is the Python launchers': since 2.0 a small
+/// Python bootstrap that brings them here, see linux/bootstrap.py.)
 fn self_key() -> &'static str {
     if is_arm() {
-        "linux_arm64"
+        "linux_aarch64"
     } else {
-        "linux_x64"
+        "linux_x86_64"
     }
 }
 
@@ -92,11 +94,6 @@ fn write_icons(base: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether the launcher can show itself without a terminal.
-fn can_show_messages() -> bool {
-    which("zenity").is_some()
-}
-
 pub fn desktop_files(target: &Path, terminal: &str) -> Vec<(String, String)> {
     let target = target.to_string_lossy();
     let exec = if target.contains(' ') { format!("\"{target}\"") } else { target.into_owned() };
@@ -130,15 +127,11 @@ fn old_desktop_files() -> Vec<String> {
     old
 }
 
-/// Terminal= for the app menu entries: true only when the launcher can't show itself.
+/// Terminal= for the app menu entries: the launcher has its own window, so false on a desktop.
 /// Without a display (over ssh) that can't be told, so the entries keep what they have.
 fn menu_terminal(current: &str) -> &'static str {
     if has_display() {
-        if can_show_messages() {
-            "false"
-        } else {
-            "true"
-        }
+        "false"
     } else if current.contains("\nTerminal=true\n") {
         "true"
     } else {
@@ -171,7 +164,7 @@ fn write_menu_entries(target: &Path, terminal: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn is_installed() -> bool {
+pub fn is_installed() -> bool {
     installed().exists()
         && std::iter::once(format!("{APP_ID}.desktop")).chain(old_desktop_files()).any(|f| apps_dir().join(f).exists())
 }

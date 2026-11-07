@@ -46,8 +46,9 @@
         "windows_x64": { "$ref": "#/$defs/file" },
         "windows_x64_setup": { "$ref": "#/$defs/file" },
         "windows_x64_portable": { "$ref": "#/$defs/file" },
-        "linux_x64": { "$ref": "#/$defs/versionedFile" },
-        "linux_arm64": { "$ref": "#/$defs/versionedFile", "description": "Planned: the Rust launcher's aarch64 build." }
+        "linux_x64": { "$ref": "#/$defs/versionedFile", "description": "Read by the Python launchers (1.0.x) on every architecture and named by the download page's install line. From 2.0: linux/bootstrap.py, which fetches the right binary below." },
+        "linux_x86_64": { "$ref": "#/$defs/versionedFile", "description": "The Rust launcher, x86_64 (glibc 2.28+)." },
+        "linux_aarch64": { "$ref": "#/$defs/versionedFile", "description": "The Rust launcher, aarch64 (glibc 2.28+)." }
       }
     },
     "self_classic": {

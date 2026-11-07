@@ -2,6 +2,7 @@
 
 mod config;
 mod games;
+mod gui;
 mod install;
 mod logs;
 mod net;
@@ -13,11 +14,11 @@ mod sys;
 use serde_json::Value;
 
 use config::*;
-use out::{fail, interactive, say, tell, zenity, R};
+use out::{fail, has_display, interactive, say, tell, zenity, R};
 use settings::Settings;
 
 const HELP: &str = "\
-  somtum                      the launcher's menu (in the terminal, or zenity from the desktop)
+  somtum                      the launcher's window (on a desktop); else a menu in the terminal
   somtum lazer [--next|--tumthai]
                               TumThai, in the stream picked (or the one asked for, which is then kept):
                               installs or updates its AppImage, then starts it
@@ -213,6 +214,12 @@ fn run(command: &str, args: &[String]) -> R<Option<String>> {
     }
 }
 
+fn lazer_download_due() -> bool {
+    let s = Settings::load();
+    let state = games::lazer_state(net::manifest(false).as_ref(), &s, games::lazer_next_picked(&s));
+    games::lazer_needs_download(&state)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -234,7 +241,21 @@ fn main() {
     }
     install::refresh_install(); // never in the way of playing
     let result = match args.split_first() {
+        None if has_display() => match gui::run(None, false) {
+            Ok(()) => Ok(None),
+            Err(e) => {
+                logs::log(&format!("No window ({e}): the menu instead"));
+                menu()
+            }
+        },
         None => menu(),
+        // From the app menu with a download to do: show it in the window, which closes once TumThai starts.
+        Some((command, rest)) if command == "lazer" && rest.is_empty() && !interactive() && has_display() && lazer_download_due() => {
+            match gui::run(Some(gui::Page::Lazer), true) {
+                Ok(()) => Ok(None),
+                Err(_) => run(command, rest),
+            }
+        }
         Some((command, rest)) => run(command, rest),
     };
     if let Err(e) = result {

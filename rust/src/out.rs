@@ -2,7 +2,8 @@
 
 use std::io::{IsTerminal, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::config::APP_NAME;
@@ -44,13 +45,38 @@ pub fn interactive() -> bool {
     std::io::stdin().is_terminal()
 }
 
-/// Started from the app menu (no terminal) on a desktop with zenity: messages and progress go to zenity.
+/// Started from the app menu (no terminal) on a desktop with zenity: messages and progress go to zenity
+/// (not while the launcher's window is open: it shows them itself).
 pub fn zenity() -> bool {
     static Z: OnceLock<bool> = OnceLock::new();
-    *Z.get_or_init(|| !interactive() && which("zenity").is_some() && has_display())
+    ui().is_none() && *Z.get_or_init(|| !interactive() && which("zenity").is_some() && has_display())
+}
+
+/// What the launcher's window shows while it's open: the last status line and the download's progress, and
+/// whether Cancel was pressed. Work runs on its own thread and writes here; the window reads it.
+#[derive(Default)]
+pub struct Sink {
+    pub status: Mutex<Option<String>>,
+    /// (title, fraction or None when the size isn't known, the MB/speed/time line); None when nothing runs.
+    pub progress: Mutex<Option<(String, Option<f32>, String)>>,
+    pub cancel: AtomicBool,
+}
+
+static SINK: OnceLock<Sink> = OnceLock::new();
+
+/// Turns on the window's sink (once the window opens).
+pub fn open_ui() -> &'static Sink {
+    SINK.get_or_init(Sink::default)
+}
+
+pub fn ui() -> Option<&'static Sink> {
+    SINK.get()
 }
 
 pub fn say(text: &str) {
+    if let Some(sink) = ui() {
+        *sink.status.lock().unwrap() = Some(text.to_string());
+    }
     // No terminal or a closed pipe (| head): nothing to do.
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{text}");
@@ -60,11 +86,16 @@ pub fn say(text: &str) {
 /// A message the player must see, also when there's no terminal.
 pub fn tell(text: &str, error: bool) {
     say(text);
+    if ui().is_some() {
+        return;
+    }
     if zenity() {
         let _ = Command::new("zenity")
             .args([if error { "--error" } else { "--info" }, &format!("--title={APP_NAME}"), "--no-wrap"])
             .arg(format!("--text={}", zenity_escape(text)))
             .status();
+    } else if !interactive() && has_display() {
+        crate::gui::message(text, error);
     }
 }
 
@@ -83,6 +114,9 @@ pub struct Progress {
 
 impl Progress {
     pub fn new(title: &str) -> Self {
+        if let Some(sink) = ui() {
+            *sink.progress.lock().unwrap() = Some((title.to_string(), Some(0.0), String::new()));
+        }
         let zenity = if zenity() {
             Command::new("zenity")
                 .args(["--progress", &format!("--title={APP_NAME}"), &format!("--text={}", zenity_escape(title)), "--auto-close", "--width=420"])
@@ -96,6 +130,9 @@ impl Progress {
     }
 
     pub fn update(&mut self, done: u64, total: u64) -> R<()> {
+        if ui().is_some_and(|s| s.cancel.load(Ordering::Relaxed)) {
+            return fail("Cancelled.");
+        }
         let now = Instant::now();
         if let Some(last) = self.last {
             if now.duration_since(last).as_secs_f64() < 0.2 && done != total {
@@ -105,7 +142,10 @@ impl Progress {
         self.last = Some(now);
         let line = progress_line(done, total, now.duration_since(self.started).as_secs_f64());
         let percent = (done * 100).checked_div(total).unwrap_or(0);
-        if let Some(child) = &mut self.zenity {
+        if let Some(sink) = ui() {
+            let fraction = (total > 0).then(|| done as f32 / total as f32);
+            *sink.progress.lock().unwrap() = Some((self.title.clone(), fraction, line));
+        } else if let Some(child) = &mut self.zenity {
             let text = format!("{percent}\n# {}\\n{line}\n", zenity_escape(&self.title));
             let ok = child.stdin.as_mut().is_some_and(|s| s.write_all(text.as_bytes()).and_then(|_| s.flush()).is_ok());
             let closed = matches!(child.try_wait(), Ok(Some(_)));
@@ -121,7 +161,9 @@ impl Progress {
     }
 
     pub fn close(mut self) {
-        if let Some(mut child) = self.zenity.take() {
+        if let Some(sink) = ui() {
+            *sink.progress.lock().unwrap() = None;
+        } else if let Some(mut child) = self.zenity.take() {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(b"100\n");
             }

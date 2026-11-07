@@ -16,6 +16,8 @@ zip = { version = "2.2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"
+# The window: drawn in software (tiny-skia), so it needs no GPU driver; Fira Sans built in.
+iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "image", "tokio", "fira-sans"] }
 
 [dev-dependencies]
 tempfile = "3"

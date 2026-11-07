@@ -1,0 +1,1075 @@
+//! The launcher's window (iced, drawn in software: no GTK, no GPU driver needed). The Windows launcher's layout:
+//! the logo and the pages on the left, the page, then status and progress.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use iced::futures::channel::oneshot;
+use iced::widget::{
+    button, checkbox, column, container, horizontal_space, image, pick_list, progress_bar, row, scrollable, text,
+    text_input, Column, Space,
+};
+use iced::{font, window, Background, Border, Color, Element, Font, Length, Size, Subscription, Task, Theme};
+use serde_json::Value;
+
+use crate::config::*;
+use crate::games::{self, LazerState, LegacyState};
+use crate::install;
+use crate::logs::{self, log};
+use crate::net::manifest;
+use crate::out::{self, Fail, R};
+use crate::settings::{self, Settings};
+use crate::stable;
+use crate::sys::{self, which};
+
+const LOGO: &[u8] = include_bytes!("../../linux/assets/logo.png");
+const ICON: &[u8] = include_bytes!("../../linux/assets/somtum-launcher-256.png");
+
+// The Windows launcher's colours.
+const BG: Color = rgb(0x1E1E1E);
+const RAIL: Color = rgb(0x171717);
+const FG: Color = rgb(0xF0F0F0);
+const SUBTLE: Color = rgb(0x9A9A9A);
+const GREEN: Color = rgb(0x9CCB6B);
+const GREEN_HOVER: Color = rgb(0xB2DC86);
+const GREEN_DARK: Color = rgb(0x14200C);
+const NAV_HOVER: Color = rgb(0x242424);
+const NAV_ON: Color = rgb(0x2A3323);
+const QUIET: Color = rgb(0x2E2E2E);
+const QUIET_HOVER: Color = rgb(0x3A3A3A);
+const LINE: Color = rgb(0x3C3C3C);
+const CODE: Color = rgb(0x252525);
+const RED: Color = rgb(0xF2645A);
+
+const fn rgb(hex: u32) -> Color {
+    Color::from_rgb(((hex >> 16) & 0xFF) as f32 / 255.0, ((hex >> 8) & 0xFF) as f32 / 255.0, (hex & 0xFF) as f32 / 255.0)
+}
+
+/// Fira Sans SemiBold (assets/, SIL Open Font License): iced brings only the regular weight.
+const SEMIBOLD: &[u8] = include_bytes!("../assets/FiraSans-SemiBold.ttf");
+const BOLD: Font = Font { family: font::Family::Name("Fira Sans"), weight: font::Weight::Semibold, ..Font::DEFAULT };
+const MONO: Font = Font::MONOSPACE;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Lazer,
+    Stable,
+    Legacy,
+    Settings,
+}
+
+impl Page {
+    fn key(self) -> &'static str {
+        match self {
+            Page::Lazer => "lazer",
+            Page::Stable => "stable",
+            Page::Legacy => "legacy",
+            Page::Settings => "settings",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Page> {
+        match key {
+            // 1.0.3's own TumThai!Next page.
+            "lazer" | "lazer_next" => Some(Page::Lazer),
+            "stable" => Some(Page::Stable),
+            "legacy" => Some(Page::Legacy),
+            "settings" => Some(Page::Settings),
+            _ => None,
+        }
+    }
+}
+
+/// A choice in a dropdown: the key kept in the settings and what the player reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    key: String,
+    label: String,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+fn choices(list: &[(&str, &str)]) -> Vec<Choice> {
+    list.iter().map(|(k, l)| Choice { key: k.to_string(), label: l.to_string() }).collect()
+}
+
+fn pick(list: &[Choice], key: &str) -> Choice {
+    list.iter().find(|c| c.key == key).unwrap_or(&list[0]).clone()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Field {
+    OsuWine,
+    WinePath,
+    SteamRunPath,
+}
+
+/// What to do once a piece of work has finished well.
+#[derive(Debug, Clone)]
+pub enum After {
+    Nothing,
+    Close,
+    BanFound(Vec<PathBuf>),
+    BanCleared,
+    Updated(Option<String>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Nav(Page),
+    Loaded(Option<Value>, bool),
+    Tick,
+    Stream(Choice),
+    Lazer,
+    Stable,
+    Patcher(bool),
+    LegacyPick(Choice),
+    Legacy,
+    LegacyFolder,
+    Input(Field, String),
+    Choose(Field),
+    Chosen(Field, Option<String>),
+    WineChoice(Choice),
+    SteamRun(Choice),
+    NoIcu(bool),
+    Advanced,
+    Logging(bool),
+    ExportLogs,
+    CheckBan,
+    ClearBan,
+    OpenFolder(PathBuf),
+    CheckUpdates,
+    Install,
+    UpdateLauncher,
+    Cancel,
+    Link(String),
+    Done(Result<(Option<String>, After), String>),
+}
+
+/// What's on disk and in the list, looked up when something changes (not on every redraw).
+#[derive(Default)]
+struct Snapshot {
+    settings: Settings,
+    next: bool,
+    lazer: Option<LazerState>,
+    lazer_needs: bool,
+    steam_in_use: Option<PathBuf>,
+    steam_found: Option<PathBuf>,
+    nixos: bool,
+    icu_missing: bool,
+    osu_wine: Option<PathBuf>,
+    osu_exe: Option<String>,
+    installed: bool,
+    legacy_state: Option<LegacyState>,
+}
+
+struct App {
+    page: Page,
+    auto_lazer: bool,
+    data: Option<Value>,
+    loaded: bool,
+    snap: Snapshot,
+    builds: Vec<games::Build>,
+    build_choices: Vec<Choice>,
+    build: Option<Choice>,
+    streams: Vec<Choice>,
+    wine_choices: Vec<Choice>,
+    steam_choices: Vec<Choice>,
+    osu_wine_input: String,
+    wine_path_input: String,
+    steam_run_input: String,
+    advanced: bool,
+    ban_flagged: Vec<PathBuf>,
+    busy: bool,
+    status: String,
+    status_error: bool,
+    progress: Option<(String, Option<f32>, String)>,
+    update: Option<String>,
+    restart_ready: bool,
+    can_choose: bool,
+}
+
+/// Runs `work` on its own thread; the window carries on and hears back through the task.
+fn job<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> impl std::future::Future<Output = T> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    async move { rx.await.expect("the work's thread stopped") }
+}
+
+fn mb(size: Option<u64>) -> String {
+    size.map(|s| format!(" ({:.0} MB)", s as f64 / 1048576.0)).unwrap_or_default()
+}
+
+impl App {
+    fn new(page: Option<Page>, auto_lazer: bool) -> (App, Task<Msg>) {
+        let s = Settings::load();
+        let page = page.or_else(|| s.str("last_page").and_then(|k| Page::from_key(&k))).unwrap_or(Page::Lazer);
+        let streams = choices(&[("tumthai", LAZER_NAME), ("next", LAZER_NEXT_NAME)]);
+        let mut app = App {
+            page,
+            auto_lazer,
+            data: None,
+            loaded: false,
+            snap: Snapshot::default(),
+            builds: vec![],
+            build_choices: vec![],
+            build: None,
+            streams,
+            wine_choices: choices(&[
+                ("auto", "Automatic: osu-winello's, else the system's"),
+                ("osu-wine", "osu-winello's Wine"),
+                ("wine", "The system's wine"),
+                ("custom", "Another Wine (choose it)"),
+            ]),
+            steam_choices: choices(&[("auto", "Automatic: on NixOS, when steam-run is installed"), ("always", "Always"), ("never", "Never")]),
+            osu_wine_input: s.str("osu_wine").unwrap_or_default(),
+            wine_path_input: s.str("legacy_wine_path").unwrap_or_default(),
+            steam_run_input: s.str("steam_run_path").unwrap_or_default(),
+            // Open when logging is on, so it's plain that it is.
+            advanced: s.flag("logging"),
+            ban_flagged: vec![],
+            busy: false,
+            status: "Checking for updates...".into(),
+            status_error: false,
+            progress: None,
+            update: None,
+            restart_ready: false,
+            can_choose: which("zenity").is_some() || which("kdialog").is_some(),
+        };
+        app.refresh();
+        (app, App::load(false))
+    }
+
+    fn load(force: bool) -> Task<Msg> {
+        Task::perform(job(move || manifest(force)), move |data| Msg::Loaded(data, force))
+    }
+
+    fn refresh(&mut self) {
+        let settings = Settings::load();
+        let next = games::lazer_next_picked(&settings);
+        let lazer = games::lazer_state(self.data.as_ref(), &settings, next);
+        self.snap = Snapshot {
+            next,
+            lazer_needs: games::lazer_needs_download(&lazer),
+            lazer: Some(lazer),
+            steam_in_use: sys::steam_run_in_use(&[]),
+            steam_found: sys::find_steam_run(),
+            nixos: sys::is_nixos(),
+            icu_missing: sys::icu_missing(),
+            osu_wine: stable::find_osu_wine(),
+            osu_exe: stable::find_osu_exe(),
+            installed: install::is_installed(),
+            legacy_state: self.selected_build().map(|b| games::legacy_state(b, &settings)),
+            settings,
+        };
+    }
+
+    fn selected_build(&self) -> Option<&games::Build> {
+        let key = &self.build.as_ref()?.key;
+        self.builds.iter().find(|b| &b.build == key)
+    }
+
+    fn set_status(&mut self, text: impl Into<String>, error: bool) {
+        self.status = text.into();
+        self.status_error = error;
+    }
+
+    /// Long work: off the window's thread, one at a time; errors go in the status line.
+    fn run(&mut self, work: impl FnOnce() -> R<(Option<String>, After)> + Send + 'static) -> Task<Msg> {
+        if self.busy {
+            return Task::none();
+        }
+        self.busy = true;
+        let sink = out::open_ui();
+        sink.cancel.store(false, Ordering::Relaxed);
+        *sink.status.lock().unwrap() = None;
+        self.set_status("", false);
+        Task::perform(
+            job(move || {
+                work().map_err(|Fail(e)| {
+                    log(&format!("Shown: {e}"));
+                    e
+                })
+            }),
+            Msg::Done,
+        )
+    }
+
+    fn update(&mut self, msg: Msg) -> Task<Msg> {
+        match msg {
+            Msg::Nav(page) => {
+                self.page = page;
+                if self.snap.settings.str("last_page").as_deref() != Some(page.key()) {
+                    let _ = settings::set_str("last_page", page.key());
+                    self.refresh();
+                }
+            }
+            Msg::Loaded(data, force) => {
+                self.data = data;
+                self.loaded = true;
+                self.builds = games::legacy_list(self.data.as_ref());
+                let labels: Vec<Choice> = self
+                    .builds
+                    .iter()
+                    .map(|b| Choice {
+                        key: b.build.clone(),
+                        label: if b.year.is_empty() { b.build.clone() } else { format!("{}  ·  {}", b.year, b.build) },
+                    })
+                    .collect();
+                if labels != self.build_choices {
+                    self.build_choices = labels;
+                    let last = Settings::load().str("last_legacy_build");
+                    self.build = self
+                        .build_choices
+                        .iter()
+                        .find(|c| Some(&c.key) == last.as_ref())
+                        .or(self.build_choices.first())
+                        .cloned();
+                }
+                if !self.restart_ready {
+                    self.update = install::latest_launcher(self.data.as_ref()).map(|(v, _)| v);
+                }
+                if !self.busy {
+                    if self.data.is_none() {
+                        self.set_status(format!("Can't reach {}. Check your connection.", dl_host()), true);
+                    } else {
+                        self.set_status(if force { "Up to date." } else { "" }, false);
+                    }
+                }
+                self.refresh();
+                if self.auto_lazer {
+                    self.auto_lazer = false;
+                    return self.run(|| games::lazer(&[], None).map(|t| (t, After::Close)));
+                }
+            }
+            Msg::Tick => {
+                if let Some(sink) = out::ui() {
+                    self.progress = sink.progress.lock().unwrap().clone();
+                    if let Some(line) = sink.status.lock().unwrap().take() {
+                        self.set_status(line, false);
+                    }
+                }
+            }
+            Msg::Stream(choice) => {
+                let next = choice.key == "next";
+                if self.snap.next != next {
+                    let _ = settings::set_str("lazer_stream", &choice.key);
+                    self.refresh();
+                }
+            }
+            Msg::Lazer => return self.run(|| games::lazer(&[], None).map(|t| (t, After::Nothing))),
+            Msg::Stable => {
+                if self.snap.osu_wine.is_none() || self.snap.osu_exe.is_none() {
+                    self.refresh();
+                    if self.snap.osu_wine.is_none() {
+                        self.set_status("Still not found.", true);
+                    } else if self.snap.osu_exe.is_none() {
+                        self.set_status("osu! wasn't found yet.", true);
+                    } else {
+                        self.set_status("", false);
+                    }
+                    return Task::none();
+                }
+                let args: Vec<String> =
+                    if self.snap.settings.0.get("with_patcher") == Some(&Value::Bool(false)) { vec!["--no-patcher".into()] } else { vec![] };
+                return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
+            }
+            Msg::Patcher(on) => {
+                let _ = settings::change(&[("with_patcher", Some(Value::Bool(on)))]);
+                self.refresh();
+            }
+            Msg::LegacyPick(choice) => {
+                self.build = Some(choice);
+                self.refresh();
+            }
+            Msg::Legacy => {
+                if let Some(b) = self.selected_build() {
+                    let name = b.build.clone();
+                    return self.run(move || games::legacy(&[name]).map(|t| (t, After::Nothing)));
+                }
+            }
+            Msg::LegacyFolder => {
+                let folder = self.selected_build().map(|b| legacy_dir().join(&b.build)).filter(|f| f.is_dir()).unwrap_or_else(root);
+                open_folder(&folder);
+            }
+            Msg::Input(field, value) => self.set_field(field, value),
+            Msg::Choose(field) => {
+                return Task::perform(job(choose_file), move |path| Msg::Chosen(field, path));
+            }
+            Msg::Chosen(field, Some(path)) => self.set_field(field, path),
+            Msg::Chosen(_, None) => {}
+            Msg::WineChoice(choice) => {
+                let _ = settings::change(&[("legacy_wine", (choice.key != "auto").then(|| Value::String(choice.key.clone())))]);
+                self.refresh();
+            }
+            Msg::SteamRun(choice) => {
+                let _ = settings::change(&[("steam_run", (choice.key != "auto").then(|| Value::String(choice.key.clone())))]);
+                self.refresh();
+            }
+            Msg::NoIcu(on) => {
+                let _ = settings::change(&[("lazer_no_icu", on.then_some(Value::Bool(true)))]);
+                self.refresh();
+            }
+            Msg::Advanced => self.advanced = !self.advanced,
+            Msg::Logging(on) => {
+                let _ = settings::change(&[("logging", on.then_some(Value::Bool(true)))]);
+                log(&format!("Record logs: {}", if on { "on" } else { "off" }));
+                self.refresh();
+            }
+            Msg::ExportLogs => return self.run(|| logs::export_logs().map(|t| (Some(t), After::Nothing))),
+            Msg::CheckBan => return self.run(|| Ok((None, After::BanFound(stable::find_ban_flags())))),
+            Msg::ClearBan => {
+                let paths = self.ban_flagged.clone();
+                return self.run(move || {
+                    if sys::osu_running() {
+                        return out::fail("Close osu! first: it writes osu!.db again when it exits.");
+                    }
+                    for p in &paths {
+                        stable::clear_ban_flag(p)?;
+                    }
+                    Ok((
+                        Some(format!(
+                            "Ban flag removed from {} osu! folder(s). A backup is next to each, as osu!.db.bak.",
+                            paths.len()
+                        )),
+                        After::BanCleared,
+                    ))
+                });
+            }
+            Msg::OpenFolder(folder) => open_folder(&folder),
+            Msg::CheckUpdates => return App::load(true),
+            Msg::Install => return self.run(|| install::install().map(|t| (t, After::Nothing))),
+            Msg::UpdateLauncher => {
+                if self.restart_ready {
+                    let _ = games::spawn_detached(&mut Command::new(games::exe_path()));
+                    return iced::exit();
+                }
+                return self.run(|| install::update().map(|v| (None, After::Updated(v))));
+            }
+            Msg::Cancel => {
+                if let Some(sink) = out::ui() {
+                    sink.cancel.store(true, Ordering::Relaxed);
+                }
+                self.set_status("Cancelling...", false);
+            }
+            Msg::Link(url) => {
+                let _ = games::spawn_detached(Command::new("xdg-open").arg(url));
+            }
+            Msg::Done(result) => {
+                self.busy = false;
+                self.progress = None;
+                if let Some(sink) = out::ui() {
+                    *sink.progress.lock().unwrap() = None;
+                    *sink.status.lock().unwrap() = None;
+                }
+                match result {
+                    Err(e) => self.set_status(e, true),
+                    Ok((text, after)) => {
+                        if let Some(t) = text {
+                            self.set_status(t, false);
+                        }
+                        match after {
+                            After::Nothing => {}
+                            After::Close => return iced::exit(),
+                            After::BanFound(paths) => {
+                                self.set_status(
+                                    if paths.is_empty() {
+                                        "No ban flag found.".to_string()
+                                    } else {
+                                        format!(
+                                            "Found a ban flag in {} osu! folder(s). Press Remove the ban flag to clear it.",
+                                            paths.len()
+                                        )
+                                    },
+                                    false,
+                                );
+                                self.ban_flagged = paths;
+                            }
+                            After::BanCleared => self.ban_flagged.clear(),
+                            After::Updated(Some(version)) => {
+                                self.restart_ready = true;
+                                self.set_status(format!("{APP_NAME} {version} is ready: restart it to use it."), false);
+                            }
+                            After::Updated(None) => {}
+                        }
+                    }
+                }
+                self.refresh();
+            }
+        }
+        Task::none()
+    }
+
+    fn set_field(&mut self, field: Field, value: String) {
+        let trimmed = value.trim().to_string();
+        let stored = (!trimmed.is_empty()).then(|| Value::String(trimmed));
+        let key = match field {
+            Field::OsuWine => {
+                self.osu_wine_input = value;
+                "osu_wine"
+            }
+            Field::WinePath => {
+                self.wine_path_input = value;
+                "legacy_wine_path"
+            }
+            Field::SteamRunPath => {
+                self.steam_run_input = value;
+                "steam_run_path"
+            }
+        };
+        let _ = settings::change(&[(key, stored)]);
+        self.refresh();
+    }
+
+    fn subscription(&self) -> Subscription<Msg> {
+        if self.busy {
+            iced::time::every(Duration::from_millis(100)).map(|_| Msg::Tick)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    // ── the window ─────────────────────────────────────────────────────────────────────────────
+
+    fn view(&self) -> Element<'_, Msg> {
+        let logo = container(image(image::Handle::from_bytes(LOGO)).width(166).height(62).content_fit(iced::ContentFit::Contain))
+            .padding(iced::Padding { top: 26.0, right: 22.0, bottom: 22.0, left: 22.0 });
+        let mut rail = column![logo];
+        let mut nav = Column::new();
+        for (page, label) in [(Page::Lazer, LAZER_NAME), (Page::Stable, "Stable"), (Page::Legacy, "Legacy (2008-2015)"), (Page::Settings, "Settings")] {
+            nav = nav.push(nav_button(label, self.page == page, Msg::Nav(page)));
+        }
+        rail = rail.push(nav).push(Space::with_height(Length::Fill));
+        let mut bottom = Column::new().padding(iced::Padding { top: 0.0, right: 22.0, bottom: 18.0, left: 22.0 }).spacing(10);
+        if self.restart_ready {
+            bottom = bottom.push(quiet("Restart to finish", Some(Msg::UpdateLauncher)));
+        } else if let Some(v) = &self.update {
+            bottom = bottom.push(quiet(format!("Update launcher to {v}"), (!self.busy).then_some(Msg::UpdateLauncher)));
+        }
+        bottom = bottom.push(small(format!("Launcher {VERSION}")));
+        rail = rail.push(bottom);
+        let rail = container(rail).width(210).height(Length::Fill).style(|_| container::Style {
+            background: Some(Background::Color(RAIL)),
+            ..Default::default()
+        });
+
+        let page = match self.page {
+            Page::Lazer => self.lazer_page(),
+            Page::Stable => self.stable_page(),
+            Page::Legacy => self.legacy_page(),
+            Page::Settings => self.settings_page(),
+        };
+        let page = scrollable(container(page).padding(iced::Padding { top: 28.0, right: 36.0, bottom: 12.0, left: 36.0 }))
+            .height(Length::Fill)
+            .width(Length::Fill);
+
+        let mut status = Column::new().padding(iced::Padding { top: 8.0, right: 36.0, bottom: 24.0, left: 36.0 });
+        if !self.status.is_empty() {
+            status = status.push(text(&self.status).color(if self.status_error { RED } else { SUBTLE }));
+        }
+        if let Some((_, fraction, line)) = &self.progress {
+            let bar = progress_bar(0.0..=1.0, fraction.unwrap_or(0.0)).height(6).style(|_| progress_bar::Style {
+                background: Background::Color(QUIET),
+                bar: Background::Color(GREEN),
+                border: Border { radius: 3.0.into(), ..Default::default() },
+            });
+            status = status.push(Space::with_height(8)).push(
+                row![column![bar, small(line.clone())].spacing(6).width(Length::Fill), quiet("Cancel", Some(Msg::Cancel))]
+                    .spacing(14),
+            );
+        }
+        let right = column![page, status].width(Length::Fill);
+        container(row![rail, right]).style(|_| container::Style { background: Some(Background::Color(BG)), text_color: Some(FG), ..Default::default() }).into()
+    }
+
+    fn lazer_page(&self) -> Column<'_, Msg> {
+        let snap = &self.snap;
+        let name = if snap.next { LAZER_NEXT_NAME } else { LAZER_NAME };
+        let blurb = if snap.next {
+            "TumThai's performance stream, on tumthai-framework: 500–8000 Hz input/audio/update rates, display refresh \
+             rate control, Vulkan and a latency counter. Same account, beatmaps and scores; switch back any time."
+                .to_string()
+        } else {
+            format!("Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once and keeps it up to date.")
+        };
+        let lazer = snap.lazer.as_ref();
+        let have = lazer.and_then(|l| l.have.clone());
+        let latest = lazer.and_then(|l| l.latest.clone()).unwrap_or_default();
+        let build = lazer.and_then(|l| l.build.clone());
+        let (state, label) = match (&have, &build) {
+            (None, None) => ("Not installed yet. The list of downloads isn't loaded: check your connection.".to_string(), "Install"),
+            (None, Some(b)) => (format!("Not installed yet. Install downloads {name} {latest}{}, then starts it.", mb(b.size)), "Install"),
+            (Some(h), _) if snap.lazer_needs => (format!("Installed: {h}. {name} {latest} is out: Play updates it first."), "Update"),
+            (Some(h), _) if !latest.is_empty() => (format!("Installed: {h}. Up to date."), "Play"),
+            (Some(h), _) => (format!("Installed: {h}."), "Play"),
+        };
+        let note = if snap.settings.flag("lazer_no_icu") {
+            "Starting without ICU (Settings): text, dates and sorting can come out wrong. Installing ICU properly is better.".to_string()
+        } else if snap.steam_in_use.is_some() {
+            "Starting through steam-run (Settings), which gives it the libraries NixOS keeps elsewhere.".to_string()
+        } else if snap.nixos && snap.steam_found.is_none() {
+            "This looks like NixOS. Install steam-run (pkgs.steam-run) and the launcher will use it; without it, TumThai probably won't start."
+                .to_string()
+        } else if snap.icu_missing {
+            format!("ICU wasn't found, so {LAZER_NAME} may not start. Install it (libicu), or turn on \"Start without ICU\" in Settings.")
+        } else {
+            String::new()
+        };
+        let stream = pick(&self.streams, if snap.next { "next" } else { "tumthai" });
+        let mut page = column![
+            heading(LAZER_NAME),
+            subtle(blurb),
+            Space::with_height(22),
+            pick_list(self.streams.as_slice(), Some(stream), Msg::Stream).style(dropdown).menu_style(dropdown_menu),
+            Space::with_height(14),
+            text(state),
+        ];
+        if !note.is_empty() {
+            page = page.push(Space::with_height(8)).push(small(note));
+        }
+        page.push(Space::with_height(18)).push(play(label, (!self.busy).then_some(Msg::Lazer)))
+    }
+
+    fn stable_page(&self) -> Column<'_, Msg> {
+        let snap = &self.snap;
+        let mut page = column![
+            heading("Stable"),
+            subtle(format!(
+                "Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. On Linux it runs through osu-winello, \
+                 which installs osu! with a Wine made for it."
+            )),
+            Space::with_height(22),
+        ];
+        match (&snap.osu_wine, &snap.osu_exe) {
+            (None, _) => {
+                page = page.push(text("osu-winello isn't installed. Install it first:")).push(Space::with_height(10)).push(
+                    container(
+                        text("git clone https://github.com/NelloKudo/osu-winello.git\ncd osu-winello\nchmod +x ./osu-winello.sh\n./osu-winello.sh")
+                            .font(MONO)
+                            .size(12),
+                    )
+                    .padding([10, 12])
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(CODE)),
+                        border: Border { radius: 6.0.into(), ..Default::default() },
+                        ..Default::default()
+                    }),
+                );
+                page = page.push(Space::with_height(8)).push(row![
+                    link("osu-winello on GitHub", WINELLO),
+                    text("  ·  then press Check again").color(SUBTLE)
+                ]);
+            }
+            (Some(wine), exe) => {
+                page = page.push(text(format!("osu-winello: {}", wine.display()))).push(Space::with_height(4)).push(small(match exe {
+                    None => "osu! wasn't found: start it once with osu-wine, then come back.".to_string(),
+                    Some(exe) => format!("osu!: {exe}"),
+                }));
+            }
+        }
+        let with_patcher = snap.settings.0.get("with_patcher") != Some(&Value::Bool(false));
+        page = page
+            .push(Space::with_height(18))
+            .push(checkbox("Relax and Autopilot patcher", with_patcher).on_toggle(Msg::Patcher))
+            .push(
+                container(small(
+                    "Adds its panel in the game (the wand icon) for Relax, Autopilot and the pp counter. May crash osu! on certain builds.",
+                ))
+                .padding(iced::Padding { left: 28.0, ..Default::default() }),
+            )
+            .push(Space::with_height(10))
+            .push(small("Not tested much under Wine yet: if it fails, tell us on Discord."))
+            .push(Space::with_height(20));
+        let ready = snap.osu_wine.is_some() && snap.osu_exe.is_some();
+        page.push(play(if ready { "Play" } else { "Check again" }, (!self.busy).then_some(Msg::Stable)))
+    }
+
+    fn legacy_page(&self) -> Column<'_, Msg> {
+        let mut page = column![
+            heading("Legacy"),
+            subtle(format!(
+                "osu! as it was from 2008 to 2015, patched for {SERVER_NAME}. Each build downloads the first time you play it, \
+                 and runs under Wine."
+            )),
+            Space::with_height(10),
+            subtle(
+                "Some builds may show an \"Application Error\" box from .NET while you play. If the game is still running, \
+                 don't press OK (that closes osu!): just click back on the game window and carry on."
+            ),
+            Space::with_height(22),
+            pick_list(self.build_choices.as_slice(), self.build.clone(), Msg::LegacyPick).placeholder("Pick a build").width(320).style(dropdown).menu_style(dropdown_menu),
+        ];
+        let (state, label) = match (self.selected_build(), &self.snap.legacy_state) {
+            (None, _) => (
+                if self.loaded { "No builds in the list right now." } else { "Loading the list of builds..." }.to_string(),
+                "Play",
+            ),
+            (Some(b), Some(LegacyState::Missing)) => {
+                (format!("Not downloaded yet{}. Install downloads it, then starts it.", mb(b.item.as_ref().and_then(|i| i.size))), "Install")
+            }
+            (Some(b), Some(LegacyState::Outdated)) => (
+                format!("Installed. A newer patch is out{}: Play updates it first.", mb(b.item.as_ref().and_then(|i| i.size))),
+                "Update",
+            ),
+            (Some(_), _) => ("Installed.".to_string(), "Play"),
+        };
+        if let Some(b) = self.selected_build().filter(|b| !b.note.is_empty()) {
+            page = page.push(Space::with_height(10)).push(subtle(b.note.clone()));
+        }
+        page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
+            row![
+                play(label, (!self.busy && self.selected_build().is_some()).then_some(Msg::Legacy)),
+                quiet("Open folder", Some(Msg::LegacyFolder))
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        )
+    }
+
+    /// A path field, with Choose... when the desktop has a file picker (zenity or kdialog).
+    fn entry<'a>(&self, placeholder: &str, value: &str, field: Field) -> Element<'a, Msg> {
+        let input = text_input(placeholder, value).on_input(move |v| Msg::Input(field, v)).padding(8).width(Length::Fill);
+        if self.can_choose {
+            row![input, quiet("Choose...", Some(Msg::Choose(field)))].spacing(10).into()
+        } else {
+            input.into()
+        }
+    }
+
+    fn settings_page(&self) -> Column<'_, Msg> {
+        let snap = &self.snap;
+        let s = &snap.settings;
+
+        let osu_wine_placeholder =
+            which("osu-wine").unwrap_or_else(|| bin_dir().join("osu-wine")).to_string_lossy().into_owned();
+        let osu_wine_hint = match &snap.osu_wine {
+            Some(w) => format!("In use: {}", w.display()),
+            None => "Not found. Leave this empty to use the one osu-winello installs.".into(),
+        };
+        let wine_choice = pick(&self.wine_choices, s.str("legacy_wine").as_deref().unwrap_or("auto"));
+        let steam_choice = pick(&self.steam_choices, s.str("steam_run").as_deref().unwrap_or("auto"));
+        let steam_hint = if let Some(p) = &snap.steam_in_use {
+            format!("In use: {}", p.display())
+        } else if let Some(p) = &snap.steam_found {
+            format!("Found: {}. Not used with this setting.", p.display())
+        } else if steam_choice.key == "never" {
+            "Not found, and turned off anyway.".into()
+        } else if snap.nixos {
+            "This looks like NixOS, but steam-run wasn't found: add pkgs.steam-run to your system, or choose it above.".into()
+        } else {
+            "Not found. Only needed on NixOS and the like.".into()
+        };
+        let icu_hint = if s.flag("lazer_no_icu") {
+            String::new()
+        } else if snap.steam_in_use.is_some() {
+            "steam-run brings its own ICU: leave this off.".into()
+        } else if snap.icu_missing {
+            format!("ICU wasn't found on this system, so {LAZER_NAME} may not start.")
+        } else {
+            "ICU was found: leave this off.".into()
+        };
+        let steam_placeholder =
+            which("steam-run").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "/path/to/steam-run".into());
+
+        let mut page = column![
+            heading("Settings"),
+            section("OSU-WINELLO (FOR STABLE)"),
+            self.entry(&osu_wine_placeholder, &self.osu_wine_input, Field::OsuWine),
+            Space::with_height(4),
+            small(osu_wine_hint),
+            section("WINE FOR THE LEGACY CLIENTS"),
+            pick_list(self.wine_choices.as_slice(), Some(wine_choice.clone()), Msg::WineChoice).style(dropdown).menu_style(dropdown_menu),
+        ];
+        if wine_choice.key == "custom" {
+            page = page.push(Space::with_height(8)).push(self.entry("/path/to/wine", &self.wine_path_input, Field::WinePath));
+        }
+        page = page
+            .push(section("STEAM-RUN (NIXOS AND THE LIKE)"))
+            .push(small(format!(
+                "On NixOS the games can't find their libraries, because the system doesn't keep them where other distributions \
+                 do. steam-run lends them those folders, as it does for Steam's games. Used for {LAZER_NAME}, stable and the legacy builds."
+            )))
+            .push(Space::with_height(8))
+            .push(pick_list(self.steam_choices.as_slice(), Some(steam_choice), Msg::SteamRun).style(dropdown).menu_style(dropdown_menu))
+            .push(Space::with_height(8))
+            .push(self.entry(&steam_placeholder, &self.steam_run_input, Field::SteamRunPath))
+            .push(Space::with_height(4))
+            .push(small(steam_hint))
+            .push(section(&format!("ICU (FOR {})", LAZER_NAME.to_uppercase())))
+            .push(checkbox("Start without ICU", s.flag("lazer_no_icu")).on_toggle(Msg::NoIcu))
+            .push(indented(small(format!(
+                "{LAZER_NAME} needs ICU, the library .NET uses for text, dates and sorting. Where it isn't there (NixOS, and some \
+                 other distributions) the game stops at startup. This starts it in .NET's invariant mode instead \
+                 (DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1), which gets it running."
+            ))))
+            .push(indented(small(
+                "Installing ICU properly is better: without it, text, dates and sorting can come out wrong, and this is not a \
+                 well-tested way to play. On NixOS, steam-run above brings its own ICU and is the better fix.",
+            )));
+        if !icu_hint.is_empty() {
+            page = page.push(Space::with_height(8)).push(small(icu_hint));
+        }
+
+        page = page.push(Space::with_height(16)).push(
+            button(text(if self.advanced { "▾  Advanced options" } else { "▸  Advanced options" }).color(FG))
+                .padding(0)
+                .style(|_, _| button::Style { background: None, text_color: FG, ..Default::default() })
+                .on_press(Msg::Advanced),
+        );
+        if self.advanced {
+            let mut ban_row = row![quiet("Check for a ban flag", (!self.busy).then_some(Msg::CheckBan))].spacing(10);
+            if !self.ban_flagged.is_empty() {
+                ban_row = ban_row.push(quiet("Remove the ban flag", (!self.busy).then_some(Msg::ClearBan)));
+            }
+            page = page
+                .push(Space::with_height(8))
+                .push(checkbox("Record logs (for crash reports)", s.flag("logging")).on_toggle(Msg::Logging))
+                .push(indented(small(format!(
+                    "The legacy builds and stable's anti-cheat write logs while this is on, which helps us find what crashed. \
+                     It can cost a little performance, so turn it off once you've sent your report. {LAZER_NAME} always keeps its own logs."
+                ))))
+                .push(Space::with_height(8))
+                .push(quiet("Export logs", (!self.busy).then_some(Msg::ExportLogs)))
+                .push(Space::with_height(4))
+                .push(small(
+                    "Puts every log (the launcher's, the games', osu!'s and the legacy builds') in one zip on your Desktop, ready \
+                     to send with a report. No passwords are in it.",
+                ))
+                .push(Space::with_height(14))
+                .push(ban_row)
+                .push(Space::with_height(4))
+                .push(small(
+                    "A server's ban makes osu! refuse to log in anywhere for a day. If you want to play on another server, this \
+                     finds that flag in osu!.db and removes it. It only changes your computer: a ban on a server stays. osu!.db \
+                     is backed up first, as osu!.db.bak.",
+                ));
+        }
+
+        page.push(section("FILES"))
+            .push(text(root().display().to_string()))
+            .push(Space::with_height(8))
+            .push(
+                row![
+                    quiet("Open folder", Some(Msg::OpenFolder(root()))),
+                    quiet("Check for updates", (!self.busy).then_some(Msg::CheckUpdates)),
+                    quiet(if snap.installed { "Update app menu entries" } else { "Add to app menu" }, (!self.busy).then_some(Msg::Install)),
+                ]
+                .spacing(10),
+            )
+            .push(section(&SERVER_NAME.to_uppercase()))
+            .push(
+                row![
+                    link("Website", &format!("https://osu.{SERVER_NAME}")),
+                    text("  ·  ").color(SUBTLE),
+                    link("Discord", DISCORD),
+                    text("  ·  ").color(SUBTLE),
+                    link("Help", &format!("https://osu.{SERVER_NAME}/wiki/Help_centre")),
+                ]
+                .align_y(iced::Alignment::Center),
+            )
+            .push(Space::with_height(14))
+            .push(small(format!(
+                "{SERVER_NAME} is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd."
+            )))
+    }
+}
+
+// ── small builders ─────────────────────────────────────────────────────────────────────────────
+
+fn heading<'a>(t: &str) -> iced::widget::Text<'a> {
+    text(t.to_string()).size(26).font(BOLD).color(FG)
+}
+
+fn subtle<'a>(t: impl Into<String>) -> iced::widget::Text<'a> {
+    text(t.into()).color(SUBTLE)
+}
+
+fn small<'a>(t: impl Into<String>) -> iced::widget::Text<'a> {
+    text(t.into()).size(12).color(SUBTLE)
+}
+
+fn section<'a>(t: &str) -> Column<'a, Msg> {
+    column![Space::with_height(16), text(t.to_string()).size(12).color(SUBTLE), Space::with_height(6)]
+}
+
+fn indented<'a>(e: iced::widget::Text<'a>) -> container::Container<'a, Msg> {
+    container(e).padding(iced::Padding { left: 28.0, top: 4.0, ..Default::default() })
+}
+
+fn nav_button<'a>(label: &str, on: bool, msg: Msg) -> Element<'a, Msg> {
+    let b = button(text(label.to_string()).size(15)).width(Length::Fill).padding([10, 14]).on_press(msg).style(move |_, status| {
+        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if on {
+                NAV_ON
+            } else if hover {
+                NAV_HOVER
+            } else {
+                Color::TRANSPARENT
+            })),
+            text_color: if on {
+                GREEN
+            } else if hover {
+                FG
+            } else {
+                SUBTLE
+            },
+            border: Border { radius: 6.0.into(), ..Default::default() },
+            ..Default::default()
+        }
+    });
+    container(b).padding([2, 12]).into()
+}
+
+fn play<'a>(label: &str, msg: Option<Msg>) -> Element<'a, Msg> {
+    button(container(text(label.to_string()).size(18).font(BOLD)).center_x(Length::Fill))
+        .width(200)
+        .padding([13, 24])
+        .on_press_maybe(msg)
+        .style(|_, status| {
+            let (bg, fg) = match status {
+                button::Status::Disabled => (rgb(0x3A3A3A), rgb(0x777777)),
+                button::Status::Hovered | button::Status::Pressed => (GREEN_HOVER, GREEN_DARK),
+                _ => (GREEN, GREEN_DARK),
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: fg,
+                border: Border { radius: 8.0.into(), ..Default::default() },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+fn quiet<'a>(label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
+    button(text(label.into()).size(13))
+        .padding([8, 14])
+        .on_press_maybe(msg)
+        .style(|_, status| button::Style {
+            background: Some(Background::Color(if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                QUIET_HOVER
+            } else {
+                QUIET
+            })),
+            text_color: if matches!(status, button::Status::Disabled) { rgb(0x666666) } else { FG },
+            border: Border { radius: 6.0.into(), width: 1.0, color: LINE },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn link<'a>(label: &str, url: &str) -> Element<'a, Msg> {
+    button(text(label.to_string()).color(GREEN))
+        .padding(0)
+        .on_press(Msg::Link(url.to_string()))
+        .style(|_, _| button::Style { background: None, text_color: GREEN, ..Default::default() })
+        .into()
+}
+
+fn dropdown(_: &Theme, status: pick_list::Status) -> pick_list::Style {
+    pick_list::Style {
+        text_color: FG,
+        placeholder_color: SUBTLE,
+        handle_color: FG,
+        background: Background::Color(if matches!(status, pick_list::Status::Hovered) { rgb(0x323232) } else { rgb(0x2A2A2A) }),
+        border: Border { radius: 6.0.into(), width: 1.0, color: LINE },
+    }
+}
+
+fn dropdown_menu(_: &Theme) -> iced::overlay::menu::Style {
+    iced::overlay::menu::Style {
+        background: Background::Color(rgb(0x2A2A2A)),
+        border: Border { radius: 6.0.into(), width: 1.0, color: LINE },
+        text_color: FG,
+        selected_text_color: GREEN_DARK,
+        selected_background: Background::Color(GREEN),
+    }
+}
+
+fn theme() -> Theme {
+    Theme::custom(
+        "Somtum".into(),
+        iced::theme::Palette { background: BG, text: FG, primary: GREEN, success: GREEN, danger: RED },
+    )
+}
+
+fn open_folder(folder: &Path) {
+    let _ = std::fs::create_dir_all(folder);
+    let _ = games::spawn_detached(Command::new("xdg-open").arg(folder));
+}
+
+/// A file picked with zenity or kdialog (whichever the desktop has), or None.
+fn choose_file() -> Option<String> {
+    let output = if which("zenity").is_some() {
+        Command::new("zenity").args(["--file-selection", "--title=Choose a program"]).output().ok()?
+    } else {
+        Command::new("kdialog").args(["--getopenfilename", &home_dir().to_string_lossy(), "--title", "Choose a program"]).output().ok()?
+    };
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !path.is_empty()).then_some(path)
+}
+
+fn window_settings(size: Size, min: Option<Size>, resizable: bool) -> window::Settings {
+    window::Settings {
+        size,
+        min_size: min,
+        resizable,
+        icon: window::icon::from_file_data(ICON, None).ok(),
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific { application_id: APP_ID.to_string(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// The launcher's window. `auto_lazer`: start TumThai right away and close once it's started.
+/// Err when no window can be opened here (then the caller falls back to the menu).
+pub fn run(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
+    out::open_ui();
+    iced::application(APP_NAME, App::update, App::view)
+        .subscription(App::subscription)
+        .font(SEMIBOLD)
+        .theme(|_| theme())
+        .window(window_settings(Size::new(820.0, 560.0), Some(Size::new(760.0, 480.0)), true))
+        .run_with(move || App::new(page, auto_lazer))
+        .map_err(|e| e.to_string())
+}
+
+/// A message box on its own, for `somtum lazer` and the like started from the app menu.
+pub fn message(body: &str, error: bool) {
+    #[derive(Debug, Clone)]
+    struct Close;
+
+    fn update(_: &mut (String, bool), _: Close) -> Task<Close> {
+        iced::exit()
+    }
+
+    fn view(state: &(String, bool)) -> Element<'_, Close> {
+        container(
+            column![
+                text(state.0.as_str()).color(if state.1 { RED } else { FG }),
+                row![horizontal_space(), button(text("OK").size(13)).padding([8, 18]).on_press(Close)]
+            ]
+            .spacing(18),
+        )
+        .padding(24)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| container::Style { background: Some(Background::Color(BG)), text_color: Some(FG), ..Default::default() })
+        .into()
+    }
+
+    let state = (body.to_string(), error);
+    let _ = iced::application(APP_NAME, update, view)
+        .theme(|_| theme())
+        .window(window_settings(Size::new(460.0, 200.0), None, false))
+        .run_with(move || (state, Task::none()));
+}

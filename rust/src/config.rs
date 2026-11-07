@@ -51,8 +51,9 @@ pub fn dl_host() -> String {
     format!("dl.{SERVER_NAME}")
 }
 
+/// The download list. `SOMTUM_MANIFEST_URL` points it elsewhere, for testing.
 pub fn manifest_url() -> String {
-    format!("https://{}/manifest.json", dl_host())
+    std::env::var("SOMTUM_MANIFEST_URL").unwrap_or_else(|_| format!("https://{}/manifest.json", dl_host()))
 }
 
 fn home() -> PathBuf {
