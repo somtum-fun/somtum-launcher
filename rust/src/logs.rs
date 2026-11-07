@@ -1,0 +1,226 @@
+//! The launcher's log, and `export-logs`: every log in one zip on the Desktop.
+
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
+
+use zip::write::SimpleFileOptions;
+
+use crate::config::*;
+use crate::out::R;
+use crate::settings::Settings;
+use crate::stable::{find_osu_exe, find_osu_wine, winepath};
+use crate::sys::{command_output, distro_name, kernel, machine};
+
+/// One line in the launcher's log (logs/launcher.log), for a crash report. Never in the way of anything.
+pub fn log(line: &str) {
+    let _ = (|| -> std::io::Result<()> {
+        let dir = log_dir();
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("launcher.log");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > 2 * 1024 * 1024) {
+            fs::rename(&path, dir.join("launcher.old.log"))?;
+        }
+        let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(f, "{} {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), line.trim_end())
+    })();
+}
+
+pub fn log_start() {
+    log(&"-".repeat(64));
+    log(&format!("{APP_NAME} {VERSION} for {SERVER_NAME}"));
+    log(&format!("System: {}, kernel {}, {}", distro_name(), kernel(), machine()));
+}
+
+/// What a Wine game is started with: with Record logs on, where it writes its log (pkms, the legacy builds).
+pub fn game_env(cmd: &mut Command) {
+    if Settings::load().flag("logging") {
+        let _ = fs::create_dir_all(log_dir());
+        cmd.env("SOMTUM_LOG", "1").env("SOMTUM_LOG_DIR", winepath(&log_dir()));
+    }
+}
+
+pub fn desktop_dir() -> PathBuf {
+    let home = home_dir();
+    let found = command_output("xdg-user-dir", &["DESKTOP"], Duration::from_secs(5));
+    if !found.is_empty() && Path::new(&found).is_dir() && Path::new(&found) != home {
+        return PathBuf::from(found);
+    }
+    let desktop = home.join("Desktop");
+    if desktop.is_dir() {
+        desktop
+    } else {
+        home
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn system_summary() -> String {
+    let s = Settings::load();
+    let graphics: Vec<String> = command_output("lspci", &[], Duration::from_secs(10))
+        .lines()
+        .filter(|l| l.contains("VGA") || l.contains("3D"))
+        .map(String::from)
+        .collect();
+    let wine = command_output("wine", &["--version"], Duration::from_secs(10));
+    let mut builds: Vec<String> = fs::read_dir(legacy_dir())
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    builds.sort();
+    let lines = [
+        format!("Exported: {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S %z")),
+        format!("Launcher: {APP_NAME} {VERSION} for {SERVER_NAME}"),
+        format!("System: {}, kernel {}, {}", distro_name(), kernel(), machine()),
+        format!("Graphics: {}", if graphics.is_empty() { "unknown".into() } else { graphics.join("; ") }),
+        format!("Wine (system): {}", if wine.is_empty() { "not found" } else { &wine }),
+        format!("osu-winello's Wine: {}", if find_osu_wine().is_some() { "found" } else { "not found" }),
+        format!("Wine for legacy: {}", s.str("legacy_wine").unwrap_or_else(|| "auto".into())),
+        format!(
+            "steam-run: {}; start without ICU: {}",
+            s.str("steam_run").unwrap_or_else(|| "auto".into()),
+            on_off(s.flag("lazer_no_icu"))
+        ),
+        format!("Record logs: {}", on_off(s.flag("logging"))),
+        format!(
+            "{LAZER_NAME}: {}; {LAZER_NEXT_NAME}: {}",
+            s.str("lazer_version").unwrap_or_else(|| "not downloaded".into()),
+            s.str("lazer_next_version").unwrap_or_else(|| "not downloaded".into())
+        ),
+        format!("Patcher: {}", s.str("patcher_version").unwrap_or_else(|| "not downloaded".into())),
+        format!("Legacy builds: {}", if builds.is_empty() { "none".into() } else { builds.join(", ") }),
+    ];
+    lines.join("\n") + "\n"
+}
+
+/// .log files under `folder` from the last 14 days, newest first, at most 60.
+fn recent_logs(folder: &Path, recursive: bool) -> Vec<(PathBuf, SystemTime)> {
+    let cutoff = SystemTime::now() - Duration::from_secs(14 * 86400);
+    let mut found = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let Ok(kind) = e.file_type() else { continue };
+            let path = e.path();
+            if kind.is_dir() {
+                if recursive {
+                    stack.push(path);
+                }
+            } else if e.file_name().to_string_lossy().to_lowercase().ends_with(".log") {
+                if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                    if t >= cutoff {
+                        found.push((path, t));
+                    }
+                }
+            }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.1));
+    found.truncate(60);
+    found
+}
+
+fn add<W: Write + Seek>(z: &mut zip::ZipWriter<W>, folder: &Path, into: &str, recursive: bool) {
+    if !folder.is_dir() {
+        return;
+    }
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (full, _) in recent_logs(folder, recursive) {
+        let result = (|| -> std::io::Result<()> {
+            let mut f = fs::File::open(&full)?;
+            let size = f.metadata()?.len();
+            const MAX: u64 = 8 * 1024 * 1024;
+            if size > MAX {
+                f.seek(SeekFrom::End(-(MAX as i64)))?;
+            }
+            let mut data = Vec::new();
+            f.read_to_end(&mut data)?;
+            let rel = full.strip_prefix(folder).unwrap_or(&full).to_string_lossy().into_owned();
+            z.start_file(format!("{into}/{rel}"), options).map_err(std::io::Error::other)?;
+            z.write_all(&data)
+        })();
+        if let Err(e) = result {
+            log(&format!("Leaving {} out of the logs: {e}", full.display()));
+        }
+    }
+}
+
+/// Every log in one zip on the Desktop: the launcher's, the games' (with Record logs on), TumThai's own,
+/// osu!'s Logs folder and each legacy build's crash log, with a summary of the computer. No passwords.
+pub fn export_logs() -> R<String> {
+    let path = desktop_dir().join(format!("{DATA_NAME}-logs-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    log(&format!("Exporting logs to {}", path.display()));
+    let mut z = zip::ZipWriter::new(fs::File::create(&path)?);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    z.start_file("system.txt", options)?;
+    z.write_all(system_summary().as_bytes())?;
+    add(&mut z, &log_dir(), "launcher", true);
+    for folder in LAZER_DATA_DIRS {
+        add(&mut z, &data_home().join(folder).join("logs"), &format!("tumthai/{folder}"), true);
+    }
+    if let Some(osu) = find_osu_exe() {
+        if osu.get(1..3) == Some(":\\") {
+            let unix = osu[2..].replace('\\', "/");
+            if let Some(dir) = Path::new(&unix).parent() {
+                add(&mut z, &dir.join("Logs"), "stable", true);
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(legacy_dir()) {
+        let mut builds: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        builds.sort();
+        for build in builds {
+            let dir = legacy_dir().join(&build);
+            add(&mut z, &dir, &format!("legacy/{build}"), false);
+            add(&mut z, &dir.join("Logs"), &format!("legacy/{build}"), true);
+        }
+    }
+    z.finish()?;
+    show_in_files(&path);
+    Ok(format!("Logs saved to {}. Send that file with your report.", path.display()))
+}
+
+/// Opens the file manager on the file (selected where the file manager can), else on its folder.
+pub fn show_in_files(path: &Path) {
+    let uri = format!("file://{}", percent_path(path));
+    let shown = Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.FileManager1",
+            "--type=method_call",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+            &format!("array:string:{uri}"),
+            "string:",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !shown {
+        if let Some(dir) = path.parent() {
+            let _ = crate::games::spawn_detached(Command::new("xdg-open").arg(dir));
+        }
+    }
+}
+
+fn percent_path(path: &Path) -> String {
+    let mut out = String::new();
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
+}

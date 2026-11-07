@@ -1,0 +1,245 @@
+//! Somtum Launcher for Linux: plays somtum.fun's clients.
+
+mod config;
+mod games;
+mod install;
+mod logs;
+mod net;
+mod out;
+mod settings;
+mod stable;
+mod sys;
+
+use serde_json::Value;
+
+use config::*;
+use out::{fail, interactive, say, tell, zenity, R};
+use settings::Settings;
+
+const HELP: &str = "\
+  somtum                      the launcher's menu (in the terminal, or zenity from the desktop)
+  somtum lazer [--next|--tumthai]
+                              TumThai, in the stream picked (or the one asked for, which is then kept):
+                              installs or updates its AppImage, then starts it
+  somtum lazer-next           the same with TumThai!Next, TumThai's performance stream
+  somtum stable [--no-patcher]
+                              your osu!(stable) through osu-winello, with our anti-cheat and, unless
+                              --no-patcher, the Relax/Autopilot patcher
+  somtum legacy [BUILD]       a patched 2008-2015 build (downloaded the first time); no BUILD: the last one
+  somtum legacy --list        the builds
+  somtum menu                 the menu
+  somtum update               updates this launcher
+  somtum install              puts somtum in ~/.local/bin and adds it (and TumThai) to your app menu
+  somtum set                  the settings below
+  somtum --version
+
+Any of lazer, stable and legacy also take:
+  --steam-run / --no-steam-run    start the game inside steam-run (NixOS and other distributions that
+                                  don't keep libraries where the games look), whatever the setting says
+  --no-icu                        start TumThai without ICU (lazer only)
+
+And, kept in the settings:
+  somtum set steam-run auto|always|never   auto: used on NixOS when steam-run is installed
+  somtum set no-icu on|off                 TumThai without ICU: it starts where libicu is missing, but
+                                           text, dates and sorting can come out wrong. Install ICU instead
+                                           where you can (on NixOS, steam-run brings its own).
+  somtum set logging on|off                the legacy builds and stable's anti-cheat write logs, for a crash
+                                           report (it can cost a little performance; TumThai always logs)
+
+  somtum export-logs                       every log in one zip on your Desktop, ready to send with a report
+  somtum ban-flag [--remove]               finds (or removes) the flag a server's ban leaves in osu!.db, which
+                                           stops osu! logging in on any server for a day; a ban on a server
+                                           stays. osu!.db is kept as osu!.db.bak
+
+Everything comes from the server's manifest.json, the list the website's download page uses too.
+Files go in ~/.local/share/somtum (or $XDG_DATA_HOME/somtum) only. Nothing starts with your computer.
+
+somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.";
+
+fn set_help() -> String {
+    format!(
+        "somtum set steam-run auto|always|never   steam-run for the games (NixOS)\n\
+         somtum set no-icu on|off                 start {LAZER_NAME} without ICU\n\
+         somtum set logging on|off                the games write logs, for a crash report\n\
+         somtum set                               what they are now"
+    )
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn show_settings() {
+    let s = Settings::load();
+    let found = sys::find_steam_run();
+    let in_use = sys::steam_run_in_use(&[]);
+    let state = match (&in_use, &found) {
+        (Some(p), _) => format!(" (in use: {})", p.display()),
+        (None, Some(p)) => format!(" (found: {}, not used)", p.display()),
+        _ => " (not found)".into(),
+    };
+    say(&format!("steam-run: {}{state}", s.str("steam_run").unwrap_or_else(|| "auto".into())));
+    say(&format!("logging:   {}", on_off(s.flag("logging"))));
+    let icu = if s.flag("lazer_no_icu") {
+        String::new()
+    } else {
+        format!(" (ICU {})", if sys::icu_missing() { "not found" } else { "found" })
+    };
+    say(&format!("no-icu:    {}{icu}", on_off(s.flag("lazer_no_icu"))));
+    if sys::is_nixos() {
+        say("\nThis is NixOS.");
+    }
+    say(&format!("\n{}", set_help()));
+}
+
+fn set_setting(args: &[String]) -> R<Option<String>> {
+    if args.is_empty() {
+        show_settings();
+        return Ok(None);
+    }
+    let key = args[0].as_str();
+    let value = args.get(1).map(|v| v.to_lowercase()).unwrap_or_default();
+    let on = |v: &str| v == "on";
+    match key {
+        "steam-run" => {
+            if !sys::STEAM_RUN_CHOICES.contains(&value.as_str()) {
+                return fail(format!("steam-run: auto, always or never.\n\n{}", set_help()));
+            }
+            settings::change(&[("steam_run", (value != "auto").then(|| Value::String(value.clone())))])?;
+            if value != "never" && sys::find_steam_run().is_none() {
+                say(&format!("{}\n", sys::STEAM_RUN_HELP));
+            }
+        }
+        "logging" | "no-icu" => {
+            if value != "on" && value != "off" {
+                return fail(format!("{key}: on or off.\n\n{}", set_help()));
+            }
+            let name = if key == "logging" { "logging" } else { "lazer_no_icu" };
+            settings::change(&[(name, on(&value).then_some(Value::Bool(true)))])?;
+            if key == "logging" {
+                logs::log(&format!("Record logs: {value}"));
+            } else if on(&value) {
+                say("Installing ICU properly is better: text, dates and sorting can come out wrong without it.\n");
+            }
+        }
+        _ => return fail(format!("Unknown setting \"{key}\".\n\n{}", set_help())),
+    }
+    show_settings();
+    Ok(None)
+}
+
+fn menu() -> R<Option<String>> {
+    let choices = [
+        ("lazer", format!("{LAZER_NAME} (lazer)")),
+        ("lazer-next", format!("{LAZER_NEXT_NAME} (TumThai's performance stream)")),
+        ("stable", "osu!(stable), with the Relax/Autopilot patcher".into()),
+        ("stable-plain", "osu!(stable), without the patcher".into()),
+        ("legacy", "Legacy client (2008-2015)".into()),
+        ("update", "Update this launcher".into()),
+        ("ban-flag", "Check for a ban flag".into()),
+    ];
+    let choice: String = if zenity() {
+        let mut cmd = std::process::Command::new("zenity");
+        cmd.args([
+            "--list",
+            &format!("--title={APP_NAME}"),
+            &format!("--text={SERVER_NAME} · launcher {VERSION}"),
+            "--column=",
+            "--column=Play",
+            "--hide-column=1",
+            "--print-column=1",
+            "--width=440",
+            "--height=370",
+        ]);
+        for (key, label) in &choices {
+            cmd.args([key, label.as_str()]);
+        }
+        cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    } else if interactive() {
+        say(&format!("{APP_NAME} {VERSION} · {SERVER_NAME}\n"));
+        for (i, (_, label)) in choices.iter().enumerate() {
+            say(&format!("  {}. {label}", i + 1));
+        }
+        let answer = out::ask("\nPlay: ");
+        answer
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=choices.len()).contains(n))
+            .map(|n| choices[n - 1].0.to_string())
+            .unwrap_or_default()
+    } else {
+        return fail(format!("Run this from a terminal, or install zenity. See: {DATA_NAME} --help"));
+    };
+    match choice.as_str() {
+        "" => Ok(None),
+        "stable-plain" => stable::stable(&["--no-patcher".into()]),
+        "legacy" => {
+            let builds = games::legacy_list(net::manifest(false).as_ref());
+            match games::pick_legacy(&builds, Settings::load().str("last_legacy_build")) {
+                Some(picked) => games::legacy(&[picked]),
+                None => Ok(None),
+            }
+        }
+        "lazer" => games::lazer(&["--tumthai".into()], None),
+        other => run(other, &[]),
+    }
+}
+
+fn run(command: &str, args: &[String]) -> R<Option<String>> {
+    match command {
+        "lazer" => games::lazer(args, None),
+        "lazer-next" | "lazer_next" => games::lazer(args, Some(true)),
+        "stable" => stable::stable(args),
+        "legacy" => games::legacy(args),
+        "update" => install::update().map(|_| None),
+        "install" => install::install(),
+        "refresh-install" => {
+            install::refresh_install();
+            Ok(None)
+        }
+        "set" => set_setting(args),
+        "otd-relay" => stable::otd_relay(),
+        "export-logs" => logs::export_logs().map(|text| {
+            say(&text);
+            None
+        }),
+        "ban-flag" => stable::ban_flag(args),
+        "menu" => menu(),
+        _ => fail(format!("Unknown command \"{command}\". Try: {DATA_NAME} --help")),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("-h" | "--help" | "help") => {
+            say(&format!("{APP_NAME} {VERSION}: plays {SERVER_NAME}'s clients.\n\n{HELP}"));
+            return;
+        }
+        Some("-v" | "--version") => {
+            say(&format!("{APP_NAME} {VERSION}"));
+            return;
+        }
+        _ => {}
+    }
+    if args.first().map(String::as_str) != Some("otd-relay") {
+        logs::log_start();
+        if !args.is_empty() {
+            logs::log(&format!("Command: somtum {}", args.join(" ")));
+        }
+    }
+    install::refresh_install(); // never in the way of playing
+    let result = match args.split_first() {
+        None => menu(),
+        Some((command, rest)) => run(command, rest),
+    };
+    if let Err(e) = result {
+        logs::log(&format!("Shown: {e}"));
+        tell(&e.0, true);
+        std::process::exit(1);
+    }
+}

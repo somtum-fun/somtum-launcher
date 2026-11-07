@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dl.somtum.fun/manifest.schema.json",
+  "title": "dl manifest.json",
+  "description": "Written by ~/.cache/somtum-dist/tools/publish.py on somtum-build; read by the launchers (WPF, Python, Rust, Classic) and osu-web's download page (TomYumDownloads). Add keys freely; never rename or remove one without updating every reader. Every object with a url also has size and sha256 (publish.py checks this before writing).",
+  "type": "object",
+  "required": ["self", "lazer", "lazer_next", "patcher", "anticheat", "legacy"],
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["url", "size", "sha256"],
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "May end in ?r=<first 10 hex of sha256> so Cloudflare serves a new file under a new link." },
+        "size": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "versionedFile": {
+      "allOf": [{ "$ref": "#/$defs/file" }],
+      "required": ["version"],
+      "properties": { "version": { "type": "string" } }
+    },
+    "lazerRelease": {
+      "type": "object",
+      "required": ["version", "linux_x64"],
+      "properties": {
+        "version": { "type": "string", "description": "TumThai: 2026.1106.0; TumThai!Next: 2026.1106.0-next." },
+        "version_hash": { "type": "string", "description": "MD5 of osu.Game.dll in the Windows portable zip." },
+        "windows_x64": { "$ref": "#/$defs/file" },
+        "windows_x64_portable": { "$ref": "#/$defs/file" },
+        "linux_x64": { "$ref": "#/$defs/file" },
+        "linux_arm64": { "$ref": "#/$defs/file" },
+        "macos_arm64": { "$ref": "#/$defs/file" },
+        "macos_x64": { "$ref": "#/$defs/file" },
+        "android": { "$ref": "#/$defs/file" }
+      }
+    }
+  },
+  "properties": {
+    "self": {
+      "description": "The main launcher. version = the Windows launcher's; each Linux entry carries its own version.",
+      "type": "object",
+      "required": ["version", "windows_x64"],
+      "properties": {
+        "version": { "type": "string" },
+        "windows_x64": { "$ref": "#/$defs/file" },
+        "windows_x64_setup": { "$ref": "#/$defs/file" },
+        "windows_x64_portable": { "$ref": "#/$defs/file" },
+        "linux_x64": { "$ref": "#/$defs/versionedFile" },
+        "linux_arm64": { "$ref": "#/$defs/versionedFile", "description": "Planned: the Rust launcher's aarch64 build." }
+      }
+    },
+    "self_classic": {
+      "description": "Planned: Somtum Launcher Classic (Windows XP to 8.1, legacy builds only).",
+      "type": "object",
+      "required": ["version", "windows_x86"],
+      "properties": {
+        "version": { "type": "string" },
+        "windows_x86": { "$ref": "#/$defs/file" }
+      }
+    },
+    "lazer": { "$ref": "#/$defs/lazerRelease" },
+    "lazer_next": { "$ref": "#/$defs/lazerRelease" },
+    "patcher": { "$ref": "#/$defs/versionedFile", "description": "The Somtum Patcher; stable is started through it." },
+    "anticheat": { "$ref": "#/$defs/versionedFile", "description": "Same file as patcher, kept for older readers." },
+    "legacy": {
+      "type": "array",
+      "description": "Newest first.",
+      "items": {
+        "allOf": [{ "$ref": "#/$defs/file" }],
+        "required": ["build", "year"],
+        "properties": {
+          "build": { "type": "string", "pattern": "^b[0-9]" },
+          "year": { "type": "integer" },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,399 @@
+//! TumThai (lazer) and the legacy 2008-2015 builds.
+
+use std::fs;
+use std::io::IsTerminal;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::config::*;
+use crate::logs::{game_env, log};
+use crate::net::{download, manifest, Item};
+use crate::out::{ask, fail, interactive, say, zenity, Fail, R};
+use crate::settings::{self, Settings};
+use crate::stable::{find_osu_wine, osu_wine, start_otd_relay, winepath};
+use crate::sys::{icu_bypass, icu_help, icu_missing, is_arm, steam_run_prefix, which};
+
+/// Starts a game on its own, so closing the launcher (or its terminal) doesn't close it.
+pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().map(|_| ())
+}
+
+pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str, &str)]) -> R<()> {
+    log(&format!("Starting: {}", command.join(" ")));
+    let mut cmd = Command::new(&command[0]);
+    cmd.args(&command[1..]).current_dir(cwd);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    if with_game_env {
+        game_env(&mut cmd);
+    }
+    spawn_detached(&mut cmd).map_err(|e| Fail(format!("{} couldn't start ({e}).", command[0])))
+}
+
+fn has(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+// ── TumThai ───────────────────────────────────────────────────────────────────────────────────
+
+pub struct LazerState {
+    /// The installed version (`?` when the AppImage is there but the version wasn't saved), None when missing.
+    pub have: Option<String>,
+    pub latest: Option<String>,
+    /// The list's AppImage for this machine (ARM or x86_64).
+    pub build: Option<Item>,
+}
+
+pub fn lazer_state(data: Option<&Value>, settings: &Settings, next: bool) -> LazerState {
+    let release = data.and_then(|d| d.get(if next { "lazer_next" } else { "lazer" }));
+    let have = lazer_appimage(next)
+        .exists()
+        .then(|| settings.str(if next { "lazer_next_version" } else { "lazer_version" }).unwrap_or_else(|| "?".into()));
+    LazerState {
+        have,
+        latest: release.and_then(|r| r.get("version")).and_then(Value::as_str).map(String::from),
+        build: Item::from(release.and_then(|r| r.get(if is_arm() { "linux_arm64" } else { "linux_x64" }))),
+    }
+}
+
+/// Whether TumThai!Next is the TumThai stream picked (the TumThai page, or lazer --next).
+pub fn lazer_next_picked(settings: &Settings) -> bool {
+    settings.str("lazer_stream").as_deref() == Some("next")
+}
+
+pub fn lazer_needs_download(state: &LazerState) -> bool {
+    state.build.is_some() && (state.have.is_none() || state.have != state.latest)
+}
+
+pub fn lazer(args: &[String], forced: Option<bool>) -> R<Option<String>> {
+    // TumThai and TumThai!Next are one game in two streams: the one asked for is kept as the pick.
+    let mut next = forced;
+    if next.is_none() && (has(args, "--next") || has(args, "--tumthai")) {
+        next = Some(has(args, "--next"));
+    }
+    if let Some(n) = next {
+        settings::set_str("lazer_stream", if n { "next" } else { "tumthai" })?;
+    }
+    let s = Settings::load();
+    let next = next.unwrap_or_else(|| lazer_next_picked(&s));
+    let data = manifest(false);
+    let name = if next { LAZER_NEXT_NAME } else { LAZER_NAME };
+    let appimage = lazer_appimage(next);
+    let state = lazer_state(data.as_ref(), &s, next);
+    let prefix = steam_run_prefix(args, false)?; // before downloading: no point getting a game that can't start
+
+    // The AppImage doesn't update itself: the launcher keeps it on the list's version.
+    if lazer_needs_download(&state) {
+        let build = state.build.as_ref().unwrap();
+        let latest = state.latest.clone().unwrap_or_default();
+        download(build, &appimage, &format!("Downloading {name} {latest}..."))?;
+        let mode = fs::metadata(&appimage)?.permissions().mode();
+        fs::set_permissions(&appimage, fs::Permissions::from_mode(mode | 0o111))?;
+        settings::set_str(if next { "lazer_next_version" } else { "lazer_version" }, &latest)?;
+    } else if state.have.is_none() {
+        return fail(format!("Can't reach {} to download {name}. Check your connection and try again.", dl_host()));
+    }
+
+    // Tells TumThai its updates come from elsewhere (this launcher), so it doesn't look for its own.
+    let mut envs = vec![("OSU_EXTERNAL_UPDATE_PROVIDER", "somtum-launcher")];
+    if icu_bypass(args) {
+        // .NET's invariant mode: it starts without ICU, but text, dates and sorting can come out wrong.
+        envs.push(("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1"));
+        say("Starting without ICU (invariant mode). Installing ICU properly is better: see Settings.");
+    } else if prefix.is_empty() && icu_missing() {
+        // Said, not done: starting in invariant mode behind the player's back would be worse.
+        say(&format!("ICU wasn't found, so {name} may not start.\n{}", icu_help()));
+    }
+    say(&format!("Starting {name}..."));
+    let mut command = prefix;
+    command.push(appimage.to_string_lossy().into_owned());
+    start(&command, &lazer_dir(next), false, &envs)?;
+    Ok(Some(format!("{name} started.")))
+}
+
+// ── Legacy (2008-2015) ────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug)]
+pub struct Build {
+    pub build: String,
+    pub year: String,
+    pub note: String,
+    pub item: Option<Item>,
+}
+
+pub fn legacy_list(data: Option<&Value>) -> Vec<Build> {
+    data.and_then(|d| d.get("legacy"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|b| {
+                    let build = b.get("build")?.as_str().filter(|s| !s.is_empty())?.to_string();
+                    Some(Build {
+                        build,
+                        year: match b.get("year") {
+                            Some(Value::Number(n)) => n.to_string(),
+                            Some(Value::String(s)) => s.clone(),
+                            _ => String::new(),
+                        },
+                        note: b.get("note").and_then(Value::as_str).unwrap_or_default().to_string(),
+                        item: Item::from(Some(b)),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub enum LegacyState {
+    Missing,
+    /// The list has a newer zip.
+    Outdated,
+    Ready,
+}
+
+pub fn legacy_state(entry: &Build, settings: &Settings) -> LegacyState {
+    if !legacy_dir().join(&entry.build).join("osu!.exe").exists() {
+        return LegacyState::Missing;
+    }
+    if settings.legacy_installed(&entry.build) != entry.item.as_ref().map(|i| i.url.clone()) {
+        return LegacyState::Outdated;
+    }
+    LegacyState::Ready
+}
+
+/// Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's.
+/// With steam-run in front of it where that's wanted (NixOS).
+pub fn legacy_wine(args: &[String]) -> R<Vec<String>> {
+    let mut command = steam_run_prefix(args, false)?;
+    command.extend(legacy_wine_command()?);
+    Ok(command)
+}
+
+fn legacy_wine_command() -> R<Vec<String>> {
+    let s = Settings::load();
+    let osu_wine_cmd = || -> R<Vec<String>> { Ok(vec![osu_wine()?.to_string_lossy().into_owned(), "--wine".into()]) };
+    match s.str("legacy_wine").as_deref().unwrap_or("auto") {
+        "osu-wine" => osu_wine_cmd(),
+        "wine" => {
+            if which("wine").is_none() {
+                return fail("The system's wine wasn't found. Install Wine, or pick another one in the settings.");
+            }
+            Ok(vec!["wine".into()])
+        }
+        "custom" => match s.str("legacy_wine_path") {
+            Some(p) if crate::sys::is_executable(Path::new(&p)) => Ok(vec![p]),
+            _ => fail("The Wine chosen in the settings wasn't found. Choose it again, or pick another one."),
+        },
+        _ => {
+            if find_osu_wine().is_some() {
+                osu_wine_cmd()
+            } else if which("wine").is_some() {
+                Ok(vec!["wine".into()])
+            } else {
+                fail(format!(
+                    "The legacy clients need Wine with .NET. The easiest way is osu-winello, which sets it up for osu!:\n{WINELLO}"
+                ))
+            }
+        }
+    }
+}
+
+/// Unpacks a build's zip over its folder: the game keeps songs, scores and settings there.
+pub fn unpack(zip_path: &Path, folder: &Path) -> R<()> {
+    let mut z = zip::ZipArchive::new(fs::File::open(zip_path)?)?;
+    fs::create_dir_all(folder)?;
+    for i in 0..z.len() {
+        let mut file = z.by_index(i)?;
+        let Some(rel) = file.enclosed_name() else {
+            return fail("The download has a file outside its folder.");
+        };
+        let target = folder.join(&rel);
+        let base = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if file.is_dir() || (file.size() == 0 && !base.contains('.')) {
+            fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // Never write through a link that points out of the folder.
+        if fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+            fs::remove_file(&target)?;
+        }
+        let mut out = fs::File::create(&target)?;
+        std::io::copy(&mut file, &mut out)?;
+    }
+    Ok(())
+}
+
+pub fn legacy(args: &[String]) -> R<Option<String>> {
+    let s = Settings::load();
+    let data = manifest(false);
+    let builds = legacy_list(data.as_ref());
+
+    if has(args, "--list") {
+        for b in &builds {
+            let mark = if legacy_state(b, &s) != LegacyState::Missing { " (installed)" } else { "" };
+            say(&format!("{}  {}{mark}  {}", b.year, b.build, b.note));
+        }
+        return Ok(None);
+    }
+
+    let mut name = args.iter().find(|a| !a.starts_with('-')).cloned().or_else(|| s.str("last_legacy_build"));
+    if name.is_none() && (zenity() || interactive()) {
+        name = pick_legacy(&builds, None);
+    }
+    let Some(name) = name else {
+        return fail("Which build? See: somtum legacy --list");
+    };
+
+    let entry = builds.iter().find(|b| b.build.eq_ignore_ascii_case(&name));
+    let folder = legacy_dir().join(entry.map(|e| e.build.as_str()).unwrap_or(&name));
+    let exe = folder.join("osu!.exe");
+    let wine = legacy_wine(args)?; // before downloading: no point getting a build that can't start
+
+    match entry {
+        Some(entry) if legacy_state(entry, &s) != LegacyState::Ready => {
+            let Some(item) = &entry.item else {
+                return fail(format!("{} has no download in the list right now. Please try again later.", entry.build));
+            };
+            let zip_path = downloads().join(format!("{}.zip", entry.build));
+            download(item, &zip_path, &format!("Downloading {}...", entry.build))?;
+            say(&format!("Unpacking {}...", entry.build));
+            unpack(&zip_path, &folder)?;
+            let _ = fs::remove_file(&zip_path);
+            let mut s = Settings::load();
+            s.set_legacy_installed(&entry.build, &item.url);
+            s.save()?;
+        }
+        Some(_) => {}
+        None if !exe.exists() => return fail(format!("{name} isn't in the list of builds. See: somtum legacy --list")),
+        None => {}
+    }
+
+    let last = entry.map(|e| e.build.clone()).unwrap_or(name);
+    settings::set_str("last_legacy_build", &last)?;
+    start_otd_relay();
+    say(&format!("Starting {last}..."));
+    let mut command = wine;
+    command.push(winepath(&exe));
+    start(&command, &folder, true, &[])?;
+    Ok(Some(format!("{last} started.")))
+}
+
+/// Asks for a build; Enter (or nothing picked) is the last one played.
+pub fn pick_legacy(builds: &[Build], last: Option<String>) -> Option<String> {
+    if builds.is_empty() {
+        return last;
+    }
+    if zenity() {
+        let mut cmd = Command::new("zenity");
+        cmd.args([
+            "--list",
+            &format!("--title={APP_NAME}"),
+            "--text=Pick a build (2008-2015)",
+            "--column=Year",
+            "--column=Build",
+            "--column=Note",
+            "--print-column=2",
+            "--width=760",
+            "--height=520",
+        ]);
+        for b in builds {
+            cmd.args([&b.year, &b.build, &b.note]);
+        }
+        let out = cmd.stderr(Stdio::null()).output().ok()?;
+        if !out.status.success() {
+            return None; // cancelled
+        }
+        let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return if picked.is_empty() { last } else { Some(picked) };
+    }
+    if !std::io::stdin().is_terminal() {
+        return last;
+    }
+    for (i, b) in builds.iter().enumerate() {
+        say(&format!("{:3}. {}  {}", i + 1, b.year, b.build));
+    }
+    let hint = last.as_ref().map(|l| format!(" (Enter: {l})")).unwrap_or_default();
+    let answer = ask(&format!("Number or build{hint}: "));
+    if let Ok(n) = answer.parse::<usize>() {
+        if (1..=builds.len()).contains(&n) {
+            return Some(builds[n - 1].build.clone());
+        }
+    }
+    if answer.is_empty() {
+        last
+    } else {
+        Some(answer)
+    }
+}
+
+pub fn exe_path() -> PathBuf {
+    std::env::current_exe().map(|p| crate::sys::realpath(&p)).unwrap_or_else(|_| PathBuf::from("somtum"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn list_from_manifest() {
+        let v = serde_json::json!({"legacy": [
+            {"build": "b20151228.3", "year": 2015, "note": "n", "url": "https://x/a.zip", "size": 5},
+            {"year": 2014},
+            {"build": "b2013", "year": "2013"}
+        ]});
+        let l = legacy_list(Some(&v));
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].year, "2015");
+        assert_eq!(l[0].item.as_ref().unwrap().size, Some(5));
+        assert!(l[1].item.is_none());
+    }
+
+    #[test]
+    fn unpack_keeps_inside() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("a.zip");
+        {
+            let mut w = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            w.start_file("osu!.exe", o).unwrap();
+            w.write_all(b"MZ").unwrap();
+            w.start_file("Data/a.txt", o).unwrap();
+            w.write_all(b"x").unwrap();
+            w.start_file("Songs", o).unwrap();
+            w.finish().unwrap();
+        }
+        let out = dir.path().join("b");
+        unpack(&zip_path, &out).unwrap();
+        assert_eq!(fs::read(out.join("osu!.exe")).unwrap(), b"MZ");
+        assert!(out.join("Data/a.txt").exists());
+        assert!(out.join("Songs").is_dir());
+
+        let evil = dir.path().join("evil.zip");
+        {
+            let mut w = zip::ZipWriter::new(fs::File::create(&evil).unwrap());
+            w.start_file("../x", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(b"x").unwrap();
+            w.finish().unwrap();
+        }
+        assert!(unpack(&evil, &out).is_err());
+        assert!(!dir.path().join("x").exists());
+    }
+}

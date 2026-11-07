@@ -1,7 +1,19 @@
 # Somtum Launcher rewrite: Rust for modern systems, C for old Windows
 
-Status: **plan, nothing built yet** (2026-11-07). Private: it names the anti-cheat, so it lives here and not in
-the public `somtum-patcher` repo next to `LAUNCHER_PLAN.md` (which describes the 1.0 launcher that exists today).
+Private: it names the anti-cheat, so it lives here and not in the public `somtum-patcher` repo next to
+`LAUNCHER_PLAN.md` (which describes the 1.0 launcher that exists today).
+
+## Status (2026-11-07)
+
+- Step 1 (counting XP / 7 / 8 players): **not done**, needs the owner's OK to read somtum.fun's data (prod).
+- Step 2: **done on somtum-build, not published yet.** `publish.py` writes `sha256` next to every `size` and
+  refuses to write a manifest with a download missing either (backup: `publish.py.bak-20261107-sha256`).
+  Checked with a dry run into a temporary folder. The schema is `docs/manifest.schema.json`.
+- Step 3: **done** in `rust/` (see its README): every command of the Python script, same settings, folders and
+  menu entries; downloads resume and check `sha256`. 8 unit tests; smoke-tested against dl.blueskychan.dev
+  (list, legacy download/unpack/start with a stand-in Wine, interrupted TumThai download resumed, update,
+  install, ban-flag, export-logs). 2.2 MB, needs only glibc.
+- Next: the iced window (step 4), an old-glibc / aarch64 build (`cargo-zigbuild`), then a Linux 2.0.0 on dev.
 
 ## Why
 
