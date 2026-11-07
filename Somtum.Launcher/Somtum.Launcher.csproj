@@ -25,7 +25,7 @@
     <DefineConstants>$(DefineConstants);SOMTUM_DEV</DefineConstants>
     <Product>Somtum Launcher Dev</Product>
     <!-- somtum.fun and the development server release on their own numbers. -->
-    <Version>1.0.10</Version>
+    <Version>1.0.11</Version>
   </PropertyGroup>
 
   <ItemGroup>

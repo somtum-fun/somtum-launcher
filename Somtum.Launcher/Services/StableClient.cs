@@ -168,6 +168,10 @@ namespace Somtum.Launcher.Services
             catch { return false; }
         }
 
+        /// <summary>The Somtum Patcher's --launch mode is in 1.5.38 and later.</summary>
+        internal static bool PatcherHasLaunch(string patcherVersion) =>
+            Version.TryParse(patcherVersion ?? string.Empty, out var version) && version >= new Version(1, 5, 38);
+
         /// <summary>Starts osu! through the injector and waits until it has attached (it exits then).</summary>
         public static async Task LaunchAsync(string osuPath, bool withPatcher, Settings settings)
         {
@@ -194,13 +198,23 @@ namespace Somtum.Launcher.Services
                 // osu!'s updater won't take exclusive action with the file still open anyway.
             }
 
-            // Wine goes through somtum-patcher.exe --launch-and-inject instead of pkms_injector.exe;
-            // Windows keeps the fast native-injector path.
+            // Wine goes through somtum-patcher.exe --launch-and-inject instead of pkms_injector.exe.
+            // On Windows a Patcher that has --launch starts the injector itself, after getting
+            // this launch's token from the server; an older one is skipped for the injector.
             var useWinePath = IsWine();
+            var throughPatcher = !useWinePath && PatcherHasLaunch(settings.PatcherVersion);
             var start = useWinePath
                 ? new ProcessStartInfo(PatcherPath)
                 {
                     Arguments = $"--launch-and-inject=\"{osuPath}\"" + (withPatcher ? " --with-patcher" : ""),
+                    WorkingDirectory = Paths.Stable,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }
+                : throughPatcher
+                ? new ProcessStartInfo(PatcherPath)
+                {
+                    Arguments = $"--launch=\"{osuPath}\"" + (withPatcher ? " --with-patcher" : ""),
                     WorkingDirectory = Paths.Stable,
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -215,7 +229,7 @@ namespace Somtum.Launcher.Services
 
             // With "Record logs" on, pkms (in osu!) writes its log: osu! is started by the injector, and gets this.
             Log.PassTo(start, settings);
-            Log.Info($"Starting stable{(withPatcher ? " with the patcher" : "")}{(useWinePath ? " (Wine: through the patcher)" : "")}{(settings.Logging ? " (recording logs)" : "")}: {osuPath}");
+            Log.Info($"Starting stable{(withPatcher ? " with the patcher" : "")}{(useWinePath ? " (Wine: through the patcher)" : throughPatcher ? " (through the patcher)" : "")}{(settings.Logging ? " (recording logs)" : "")}: {osuPath}");
 
             int exitCode;
             using (var injector = Process.Start(start) ?? throw new LaunchFailedException())
