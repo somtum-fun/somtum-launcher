@@ -36,6 +36,6 @@ ssh somtum-build 'cd launcher-rs/rust && cargo test && cargo clippy --release --
 | `install.rs` | Self-update, `~/.local/bin`, icons and app menu entries |
 | `logs.rs` | `logs/launcher.log`, `export-logs` |
 | `gui.rs` | The window (iced, tiny-skia): rail, TumThai / Stable / Legacy / Settings, status and progress |
-| `assets/` | Fira Sans SemiBold (SIL Open Font License, `OFL.txt`) for headings |
+| `display.rs` | Whether the window can open (Wayland / X11 libraries); on NixOS finds them in /nix/store or uses steam-run |
 
 Testing: `SOMTUM_MANIFEST_URL` points the launcher (and the bootstrap) at another manifest.

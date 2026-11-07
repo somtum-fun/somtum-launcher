@@ -128,6 +128,7 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).current_dir(stable_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     game_env(&mut cmd);
+    crate::display::clean_child_env(&mut cmd);
     let status = cmd.status().map_err(|e| Fail(format!("{} couldn't start ({e}).", command[0])))?;
     // Never say which part refused: one plain message and our Discord. The code goes in the launcher's log.
     log(&format!("Stable's starter finished, exit code {}", status.code().unwrap_or(-1)));

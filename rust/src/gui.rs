@@ -47,10 +47,45 @@ const fn rgb(hex: u32) -> Color {
     Color::from_rgb(((hex >> 16) & 0xFF) as f32 / 255.0, ((hex >> 8) & 0xFF) as f32 / 255.0, (hex & 0xFF) as f32 / 255.0)
 }
 
-/// Fira Sans SemiBold (assets/, SIL Open Font License): iced brings only the regular weight.
-const SEMIBOLD: &[u8] = include_bytes!("../assets/FiraSans-SemiBold.ttf");
-const BOLD: Font = Font { family: font::Family::Name("Fira Sans"), weight: font::Weight::Semibold, ..Font::DEFAULT };
-const MONO: Font = Font::MONOSPACE;
+/// The desktop's own fonts (what `fc-match` says its sans-serif and monospace are), like other apps on it;
+/// Fira Sans (built into iced) where fontconfig can't tell.
+fn system_font(alias: &str) -> Option<&'static str> {
+    let family = sys::command_output("fc-match", &[alias, "-f", "%{family[0]}"], Duration::from_secs(3));
+    (!family.is_empty()).then(|| &*Box::leak(family.into_boxed_str()))
+}
+
+fn ui_family() -> &'static str {
+    static F: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    F.get_or_init(|| system_font("sans-serif").unwrap_or("Fira Sans"))
+}
+
+fn ui_font() -> Font {
+    Font::with_name(ui_family())
+}
+
+/// Headings: the desktop font's semibold or bold, whichever it has; its regular weight when it has neither
+/// (asking for a weight a font lacks would show another font in its place).
+fn bold() -> Font {
+    static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        let family = ui_family();
+        let found = sys::command_output("fc-match", &[&format!("{family}:weight=180"), "-f", "%{family[0]}|%{weight}"], Duration::from_secs(3));
+        let weight = match found.split_once('|') {
+            Some((f, w)) if f == family => match w.parse::<f32>().unwrap_or(0.0) as i32 {
+                180..=199 => font::Weight::Semibold,
+                200.. => font::Weight::Bold,
+                _ => font::Weight::Normal,
+            },
+            _ => font::Weight::Normal,
+        };
+        Font { weight, ..ui_font() }
+    })
+}
+
+fn mono() -> Font {
+    static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
+    *F.get_or_init(|| system_font("monospace").map(Font::with_name).unwrap_or(Font::MONOSPACE))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -594,8 +629,9 @@ impl App {
         let snap = &self.snap;
         let name = if snap.next { LAZER_NEXT_NAME } else { LAZER_NAME };
         let blurb = if snap.next {
-            "TumThai's performance stream, on tumthai-framework: 500–8000 Hz input/audio/update rates, display refresh \
-             rate control, Vulkan and a latency counter. Same account, beatmaps and scores; switch back any time."
+            "TumThai's performance stream, on tumthai-framework: input, audio and update rates up to 16000 Hz (or a custom \
+             rate), display refresh rate control, Vulkan, a latency counter, an osu!stable look for the interface, and \
+             gameplay warmed up ahead of time for fewer stutters. Same account, beatmaps and scores; switch back any time."
                 .to_string()
         } else {
             format!("Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once and keeps it up to date.")
@@ -624,14 +660,23 @@ impl App {
             String::new()
         };
         let stream = pick(&self.streams, if snap.next { "next" } else { "tumthai" });
-        let mut page = column![
-            heading(LAZER_NAME),
-            subtle(blurb),
+        let mut page = column![heading(LAZER_NAME), subtle(blurb)];
+        if snap.next {
+            page = page.push(Space::with_height(8)).push(
+                text(format!(
+                    "{LAZER_NEXT_NAME} gets new things first, so it's usually less stable than {LAZER_NAME}. Play it at your \
+                     own risk: if something breaks, switch back to {LAZER_NAME} and tell us on Discord."
+                ))
+                .size(13)
+                .color(rgb(0xE8B04A)),
+            );
+        }
+        page = page.push(column![
             Space::with_height(22),
             pick_list(self.streams.as_slice(), Some(stream), Msg::Stream).style(dropdown).menu_style(dropdown_menu),
             Space::with_height(14),
             text(state),
-        ];
+        ]);
         if !note.is_empty() {
             page = page.push(Space::with_height(8)).push(small(note));
         }
@@ -653,7 +698,7 @@ impl App {
                 page = page.push(text("osu-winello isn't installed. Install it first:")).push(Space::with_height(10)).push(
                     container(
                         text("git clone https://github.com/NelloKudo/osu-winello.git\ncd osu-winello\nchmod +x ./osu-winello.sh\n./osu-winello.sh")
-                            .font(MONO)
+                            .font(mono())
                             .size(12),
                     )
                     .padding([10, 12])
@@ -885,7 +930,7 @@ impl App {
 // ── small builders ─────────────────────────────────────────────────────────────────────────────
 
 fn heading<'a>(t: &str) -> iced::widget::Text<'a> {
-    text(t.to_string()).size(26).font(BOLD).color(FG)
+    text(t.to_string()).size(26).font(bold()).color(FG)
 }
 
 fn subtle<'a>(t: impl Into<String>) -> iced::widget::Text<'a> {
@@ -930,7 +975,7 @@ fn nav_button<'a>(label: &str, on: bool, msg: Msg) -> Element<'a, Msg> {
 }
 
 fn play<'a>(label: &str, msg: Option<Msg>) -> Element<'a, Msg> {
-    button(container(text(label.to_string()).size(18).font(BOLD)).center_x(Length::Fill))
+    button(container(text(label.to_string()).size(18).font(bold())).center_x(Length::Fill))
         .width(200)
         .padding([13, 24])
         .on_press_maybe(msg)
@@ -1033,10 +1078,16 @@ fn window_settings(size: Size, min: Option<Size>, resizable: bool) -> window::Se
 /// The launcher's window. `auto_lazer`: start TumThai right away and close once it's started.
 /// Err when no window can be opened here (then the caller falls back to the menu).
 pub fn run(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
+    // iced stops with a panic when the window can't open (not with an error): caught, so the menu can take over.
+    let opened = std::panic::catch_unwind(move || run_window(page, auto_lazer));
+    opened.unwrap_or_else(|_| Err("the window couldn't open".into()))
+}
+
+fn run_window(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
     out::open_ui();
     iced::application(APP_NAME, App::update, App::view)
         .subscription(App::subscription)
-        .font(SEMIBOLD)
+        .default_font(ui_font())
         .theme(|_| theme())
         .window(window_settings(Size::new(820.0, 560.0), Some(Size::new(760.0, 480.0)), true))
         .run_with(move || App::new(page, auto_lazer))
@@ -1068,8 +1119,14 @@ pub fn message(body: &str, error: bool) {
     }
 
     let state = (body.to_string(), error);
-    let _ = iced::application(APP_NAME, update, view)
-        .theme(|_| theme())
-        .window(window_settings(Size::new(460.0, 200.0), None, false))
-        .run_with(move || (state, Task::none()));
+    if crate::display::prepare(&[]).is_err() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(move || {
+        iced::application(APP_NAME, update, view)
+            .default_font(ui_font())
+            .theme(|_| theme())
+            .window(window_settings(Size::new(460.0, 200.0), None, false))
+            .run_with(move || (state, Task::none()))
+    });
 }

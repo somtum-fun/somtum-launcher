@@ -161,7 +161,8 @@ pub fn steam_run_in_use(args: &[String]) -> Option<PathBuf> {
 
 /// What goes in front of a game's command: [steam-run], or nothing when it isn't wanted or needed.
 pub fn steam_run_prefix(args: &[String], quiet: bool) -> R<Vec<String>> {
-    if !steam_run_wanted(args) {
+    // The launcher runs inside steam-run already (for its window): so do the games it starts.
+    if !steam_run_wanted(args) || std::env::var_os(crate::display::IN_STEAM_RUN).is_some() {
         return Ok(vec![]);
     }
     if let Some(found) = find_steam_run() {

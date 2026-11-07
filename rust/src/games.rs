@@ -20,6 +20,7 @@ use crate::sys::{icu_bypass, icu_help, icu_missing, is_arm, steam_run_prefix, wh
 /// Starts a game on its own, so closing the launcher (or its terminal) doesn't close it.
 pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    crate::display::clean_child_env(cmd);
     // SAFETY: setsid is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {

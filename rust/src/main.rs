@@ -1,6 +1,7 @@
 //! Somtum Launcher for Linux: plays somtum.fun's clients.
 
 mod config;
+mod display;
 mod games;
 mod gui;
 mod install;
@@ -241,17 +242,20 @@ fn main() {
     }
     install::refresh_install(); // never in the way of playing
     let result = match args.split_first() {
-        None if has_display() => match gui::run(None, false) {
+        None if has_display() => match display::prepare(&args).and_then(|_| gui::run(None, false)) {
             Ok(()) => Ok(None),
             Err(e) => {
                 logs::log(&format!("No window ({e}): the menu instead"));
+                if interactive() {
+                    say(&format!("{}\n", display::help()));
+                }
                 menu()
             }
         },
         None => menu(),
         // From the app menu with a download to do: show it in the window, which closes once TumThai starts.
         Some((command, rest)) if command == "lazer" && rest.is_empty() && !interactive() && has_display() && lazer_download_due() => {
-            match gui::run(Some(gui::Page::Lazer), true) {
+            match display::prepare(&args).and_then(|_| gui::run(Some(gui::Page::Lazer), true)) {
                 Ok(()) => Ok(None),
                 Err(_) => run(command, rest),
             }
