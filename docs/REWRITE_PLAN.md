@@ -23,7 +23,7 @@ Private: it names the anti-cheat, so it lives here and not in the public `somtum
   `self.linux_x86_64` / `self.linux_aarch64` (the Rust binaries; size + sha256 checked), puts it in its own place
   and runs it. Tested: `python3 somtum-linux-2.0.0 install` ends with the Rust launcher in ~/.local/bin and the menu
   entries. `publish.py` has `LAUNCHER_LINUX_RUST` (False = the Python script as before); dry runs of both match.
-- To release on dev: on somtum-build `cd ~/launcher-rs/rust && ./build.sh`, set `LAUNCHER_LINUX_RUST = True` and the dev
+- **Released on dev (dl.blueskychan.dev) 2026-11-07 as Linux 2.0.0.** For a new version: on somtum-build `cd ~/launcher-rs/rust && ./build.sh`, set `LAUNCHER_LINUX_RUST = True` and the dev
   `LAUNCHER_LINUX_VERSION = '2.0.0'` in publish.py, publish dev. Later, the download page can offer the binary directly
   (`chmod +x` + `./somtum-linux-... install`) instead of the python3 line.
 - Then: Windows on the Rust launcher (step 5).
