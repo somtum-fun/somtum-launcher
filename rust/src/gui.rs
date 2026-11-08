@@ -57,8 +57,26 @@ fn system_font(alias: &str) -> Option<&'static str> {
 
 fn ui_family() -> &'static str {
     static F: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    // Windows: its own UI font (every Windows since Vista has it).
-    F.get_or_init(|| if cfg!(windows) { "Segoe UI" } else { system_font("sans-serif").unwrap_or("Fira Sans") })
+    // Windows: its own UI font (every Windows since Vista has it; Wine doesn't).
+    F.get_or_init(|| {
+        if cfg!(windows) {
+            if windows_font("segoeui.ttf") {
+                "Segoe UI"
+            } else {
+                "Fira Sans"
+            }
+        } else {
+            system_font("sans-serif").unwrap_or("Fira Sans")
+        }
+    })
+}
+
+/// Windows: whether a font file is installed (for everyone, or for this user). A family that isn't there would
+/// show no text at all, so the window only names fonts it has.
+fn windows_font(file: &str) -> bool {
+    let system = std::env::var_os("WINDIR").map(|w| PathBuf::from(w).join("Fonts").join(file));
+    let user = Some(local_app_data().join("Microsoft/Windows/Fonts").join(file));
+    [system, user].into_iter().flatten().any(|p| p.is_file())
 }
 
 fn ui_font() -> Font {
@@ -71,7 +89,8 @@ fn bold() -> Font {
     static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
         if cfg!(windows) {
-            return Font { weight: font::Weight::Semibold, ..ui_font() };
+            let weight = if ui_family() == "Segoe UI" && windows_font("seguisb.ttf") { font::Weight::Semibold } else { font::Weight::Normal };
+            return Font { weight, ..ui_font() };
         }
         let family = ui_family();
         let found = sys::command_output("fc-match", &[&format!("{family}:weight=180"), "-f", "%{family[0]}|%{weight}"], Duration::from_secs(3));
@@ -91,7 +110,7 @@ fn mono() -> Font {
     static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
         if cfg!(windows) {
-            return Font::with_name("Consolas");
+            return if windows_font("consola.ttf") { Font::with_name("Consolas") } else { ui_font() };
         }
         system_font("monospace").map(Font::with_name).unwrap_or(Font::MONOSPACE)
     })

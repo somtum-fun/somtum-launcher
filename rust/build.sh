@@ -4,7 +4,7 @@
 #   ~/.cache/somtum-dist/launcher/somtum-linux-rs-{x86_64,aarch64}, somtum-linux-bootstrap, somtum-launcher-rs.exe
 #   ~/.cache/somtum-dist/launcher-dev/  (the same, Somtum Launcher Dev for blueskychan.dev)
 # Needs: rustup targets x86_64/aarch64-unknown-linux-gnu and x86_64-pc-windows-gnu, cargo-zigbuild, zig 0.13 in
-# ~/.local/zig, and a Windows resource compiler (x86_64-w64-mingw32-windres or llvm-rc) for the exe's icon.
+# ~/.local/zig, and mingw-w64 (linker and windres) for Windows.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="$HOME/.local/zig/zig-linux-x86_64-0.13.0:$HOME/.cargo/bin:$PATH"
@@ -20,7 +20,8 @@ for server in somtum dev; do
     cargo zigbuild --release --quiet --target "$arch-unknown-linux-gnu.2.28" --target-dir "target/$server" "${feat[@]}"
     install -m 755 "target/$server/$arch-unknown-linux-gnu/release/somtum" "$out/somtum-linux-rs-$arch"
   done
-  cargo zigbuild --release --quiet --target x86_64-pc-windows-gnu --target-dir "target/$server" "${feat[@]}"
+  # Windows: linked by MinGW-w64 (x86_64-w64-mingw32-gcc; its windres puts the icon and manifest in the exe).
+  cargo build --release --quiet --target x86_64-pc-windows-gnu --target-dir "target/$server" "${feat[@]}"
   install -m 644 "target/$server/x86_64-pc-windows-gnu/release/somtum.exe" "$out/somtum-launcher-rs.exe"
   sed "s/^SERVER = 'somtum'$/SERVER = '$server'/" "$here/../linux/bootstrap.py" > "$out/somtum-linux-bootstrap"
   grep -q "^SERVER = '$server'$" "$out/somtum-linux-bootstrap"

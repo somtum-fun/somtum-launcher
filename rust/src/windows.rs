@@ -44,7 +44,7 @@ pub fn process_names() -> Vec<String> {
 
 pub fn running(exe: &str) -> bool {
     let exe = exe.to_lowercase();
-    process_names().iter().any(|n| *n == exe)
+    process_names().contains(&exe)
 }
 
 /// Under Wine: the Patcher's injector deadlocks against osu!'s loader there, so stable goes through

@@ -21,7 +21,9 @@ mod names {
     pub const ICON_LAUNCHER: &str = "somtum-launcher-dev";
     pub const ICON_LAZER: &str = "tumthai-dev";
     /// Windows: TumThai's Velopack app (its folder in %LocalAppData%) and the installed-apps entry's key.
+    #[cfg_attr(unix, allow(dead_code))]
     pub const LAZER_PACK_ID: &str = "TumThaiDev";
+    #[cfg_attr(unix, allow(dead_code))]
     pub const UNINSTALL_KEY: &str = "SomtumLauncherDev";
     /// TumThai's data folder (its logs/ is in it), and the one it had before 2026-10-25.
     pub const LAZER_DATA_DIRS: [&str; 2] = ["TumThaiDev", "osu-tumthai-dev"];
@@ -40,7 +42,9 @@ mod names {
     pub const LAZER_NEXT_ID: &str = "fun.somtum.TumThaiNext";
     pub const ICON_LAUNCHER: &str = "somtum-launcher";
     pub const ICON_LAZER: &str = "tumthai";
+    #[cfg_attr(unix, allow(dead_code))]
     pub const LAZER_PACK_ID: &str = "TumThai";
+    #[cfg_attr(unix, allow(dead_code))]
     pub const UNINSTALL_KEY: &str = "SomtumLauncher";
     pub const LAZER_DATA_DIRS: [&str; 2] = ["TumThai", "osu-tumthai"];
 }

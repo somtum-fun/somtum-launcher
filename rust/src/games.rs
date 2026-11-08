@@ -204,15 +204,20 @@ pub fn legacy_state(entry: &Build, settings: &Settings) -> LegacyState {
 
 /// Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's.
 /// With steam-run in front of it where that's wanted (NixOS).
+#[allow(clippy::needless_return)]
 pub fn legacy_wine(args: &[String]) -> R<Vec<String>> {
-    if cfg!(windows) {
-        // The builds are Windows programs: started as they are.
-        return Ok(vec![]);
-    }
-    let mut command = steam_run_prefix(args, false)?;
+    // Windows: the builds are Windows programs, started as they are.
+    #[cfg(windows)]
+    return {
+        let _ = args;
+        Ok(vec![])
+    };
     #[cfg(unix)]
-    command.extend(legacy_wine_command()?);
-    Ok(command)
+    return {
+        let mut command = steam_run_prefix(args, false)?;
+        command.extend(legacy_wine_command()?);
+        Ok(command)
+    };
 }
 
 #[cfg(unix)]
