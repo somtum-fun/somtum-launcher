@@ -26,7 +26,16 @@ Private: it names the anti-cheat, so it lives here and not in the public `somtum
 - **Released on dev (dl.blueskychan.dev) 2026-11-07 as Linux 2.0.0.** For a new version: on somtum-build `cd ~/launcher-rs/rust && ./build.sh`, set `LAUNCHER_LINUX_RUST = True` and the dev
   `LAUNCHER_LINUX_VERSION = '2.0.0'` in publish.py, publish dev. Later, the download page can offer the binary directly
   (`chmod +x` + `./somtum-linux-... install`) instead of the python3 line.
-- Then: Windows on the Rust launcher (step 5).
+- **2.1.0 on dev (2026-11-08):** Play buttons show "Running" and grey out while that game runs (TumThai: its
+  AppImage's APPIMAGE / tumthai.exe; osu!: stable and legacy). **Windows build (step 5) as a test download**:
+  `launcher/somtum-launcher-rs-dev-2.1.0.exe`, manifest `self.windows_x86_64` (the WPF launcher's `windows_x64*` entries
+  are untouched, so nobody updates into it yet). Same folder and settings keys as the WPF launcher (`osu_path`,
+  `patcher_mode`), TumThai through its Velopack installer, stable through the Patcher's `--launch` (Patcher 1.5.38+),
+  self-update by renaming the running exe, installer/shortcuts/installed-apps entry, `--uninstall`. Checked under Wine 10.
+  Note: under a Wine prefix without fonts the text doesn't show (iced's own font isn't used as a fallback); real
+  Windows always has Segoe UI.
+- Next for Windows: try it on real Windows, then switch `self.windows_x64*` to it (and the download page's Setup /
+  portable files).
 
 ## Why
 
