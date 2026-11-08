@@ -1,6 +1,6 @@
 [package]
 name = "somtum"
-version = "2.0.1"
+version = "2.1.0"
 edition = "2021"
 description = "Somtum Launcher: plays somtum.fun's clients"
 publish = false
@@ -15,9 +15,19 @@ serde_json = { version = "1", features = ["preserve_order"] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-libc = "0.2"
 # The window: drawn in software (tiny-skia), so it needs no GPU driver; Fira Sans built in.
 iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "image", "tokio", "fira-sans"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_System_Threading"] }
+winreg = "0.52"
+rfd = "0.15"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 tempfile = "3"

@@ -22,6 +22,7 @@ use crate::net::manifest;
 use crate::out::{self, Fail, R};
 use crate::settings::{self, Settings};
 use crate::stable;
+use crate::banflag;
 use crate::sys::{self, which};
 
 const LOGO: &[u8] = include_bytes!("../../linux/assets/logo.png");
@@ -56,7 +57,8 @@ fn system_font(alias: &str) -> Option<&'static str> {
 
 fn ui_family() -> &'static str {
     static F: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    F.get_or_init(|| system_font("sans-serif").unwrap_or("Fira Sans"))
+    // Windows: its own UI font (every Windows since Vista has it).
+    F.get_or_init(|| if cfg!(windows) { "Segoe UI" } else { system_font("sans-serif").unwrap_or("Fira Sans") })
 }
 
 fn ui_font() -> Font {
@@ -68,6 +70,9 @@ fn ui_font() -> Font {
 fn bold() -> Font {
     static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
+        if cfg!(windows) {
+            return Font { weight: font::Weight::Semibold, ..ui_font() };
+        }
         let family = ui_family();
         let found = sys::command_output("fc-match", &[&format!("{family}:weight=180"), "-f", "%{family[0]}|%{weight}"], Duration::from_secs(3));
         let weight = match found.split_once('|') {
@@ -84,7 +89,12 @@ fn bold() -> Font {
 
 fn mono() -> Font {
     static F: std::sync::OnceLock<Font> = std::sync::OnceLock::new();
-    *F.get_or_init(|| system_font("monospace").map(Font::with_name).unwrap_or(Font::MONOSPACE))
+    *F.get_or_init(|| {
+        if cfg!(windows) {
+            return Font::with_name("Consolas");
+        }
+        system_font("monospace").map(Font::with_name).unwrap_or(Font::MONOSPACE)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +150,8 @@ fn pick(list: &[Choice], key: &str) -> Choice {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Field {
+    /// Windows: the player's osu!.exe.
+    OsuPath,
     OsuWine,
     WinePath,
     SteamRunPath,
@@ -160,6 +172,8 @@ pub enum Msg {
     Nav(Page),
     Loaded(Option<Value>, bool),
     Tick,
+    /// Every 2 seconds: whether a game is running (its Play button is grey meanwhile).
+    Poll,
     Stream(Choice),
     Lazer,
     Stable,
@@ -202,6 +216,34 @@ struct Snapshot {
     osu_exe: Option<String>,
     installed: bool,
     legacy_state: Option<LegacyState>,
+    /// TumThai (either stream) / osu! (stable or a legacy build) running now.
+    running_lazer: bool,
+    running_osu: bool,
+    /// Windows: the stream's installed TumThai and its version; whether the other stream is installed instead.
+    win_lazer: Option<(PathBuf, String)>,
+    win_other_stream: bool,
+}
+
+#[allow(clippy::needless_return)]
+fn lazer_running() -> bool {
+    #[cfg(windows)]
+    return crate::windows::lazer_running();
+    #[cfg(unix)]
+    return sys::appimage_running(&[lazer_appimage(false), lazer_appimage(true)]);
+}
+
+/// Stable's Relax/Autopilot patcher: Windows keeps the WPF launcher's patcher_mode (off / stable / experimental),
+/// Linux its with_patcher.
+fn with_patcher(s: &Settings) -> bool {
+    if cfg!(windows) {
+        match s.str("patcher_mode").as_deref() {
+            Some("off") => false,
+            Some("stable" | "experimental") => true,
+            _ => s.0.get("with_patcher") != Some(&Value::Bool(false)),
+        }
+    } else {
+        s.0.get("with_patcher") != Some(&Value::Bool(false))
+    }
 }
 
 struct App {
@@ -216,6 +258,7 @@ struct App {
     streams: Vec<Choice>,
     wine_choices: Vec<Choice>,
     steam_choices: Vec<Choice>,
+    osu_path_input: String,
     osu_wine_input: String,
     wine_path_input: String,
     steam_run_input: String,
@@ -265,6 +308,7 @@ impl App {
                 ("custom", "Another Wine (choose it)"),
             ]),
             steam_choices: choices(&[("auto", "Automatic: on NixOS, when steam-run is installed"), ("always", "Always"), ("never", "Never")]),
+            osu_path_input: s.str("osu_path").unwrap_or_default(),
             osu_wine_input: s.str("osu_wine").unwrap_or_default(),
             wine_path_input: s.str("legacy_wine_path").unwrap_or_default(),
             steam_run_input: s.str("steam_run_path").unwrap_or_default(),
@@ -277,7 +321,7 @@ impl App {
             progress: None,
             update: None,
             restart_ready: false,
-            can_choose: which("zenity").is_some() || which("kdialog").is_some(),
+            can_choose: cfg!(windows) || which("zenity").is_some() || which("kdialog").is_some(),
         };
         app.refresh();
         (app, App::load(false))
@@ -303,6 +347,16 @@ impl App {
             osu_exe: stable::find_osu_exe(),
             installed: install::is_installed(),
             legacy_state: self.selected_build().map(|b| games::legacy_state(b, &settings)),
+            running_lazer: lazer_running(),
+            running_osu: sys::osu_running(),
+            #[cfg(windows)]
+            win_lazer: crate::windows::lazer_installed(next),
+            #[cfg(not(windows))]
+            win_lazer: None,
+            #[cfg(windows)]
+            win_other_stream: crate::windows::lazer_other_stream(next),
+            #[cfg(not(windows))]
+            win_other_stream: false,
             settings,
         };
     }
@@ -401,6 +455,21 @@ impl App {
                 }
             }
             Msg::Lazer => return self.run(|| games::lazer(&[], None).map(|t| (t, After::Nothing))),
+            Msg::Poll => {
+                self.snap.running_lazer = lazer_running();
+                self.snap.running_osu = sys::osu_running();
+            }
+            Msg::Stable if cfg!(windows) => {
+                if self.snap.osu_exe.is_none() {
+                    self.refresh();
+                    if self.snap.osu_exe.is_none() {
+                        self.set_status("osu! wasn't found. Install it from its own website, or choose your osu!.exe above.", true);
+                        return Task::none();
+                    }
+                }
+                let args: Vec<String> = if with_patcher(&self.snap.settings) { vec![] } else { vec!["--no-patcher".into()] };
+                return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
+            }
             Msg::Stable => {
                 if self.snap.osu_wine.is_none() || self.snap.osu_exe.is_none() {
                     self.refresh();
@@ -413,12 +482,15 @@ impl App {
                     }
                     return Task::none();
                 }
-                let args: Vec<String> =
-                    if self.snap.settings.0.get("with_patcher") == Some(&Value::Bool(false)) { vec!["--no-patcher".into()] } else { vec![] };
+                let args: Vec<String> = if with_patcher(&self.snap.settings) { vec![] } else { vec!["--no-patcher".into()] };
                 return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
             }
             Msg::Patcher(on) => {
-                let _ = settings::change(&[("with_patcher", Some(Value::Bool(on)))]);
+                if cfg!(windows) {
+                    let _ = settings::set_str("patcher_mode", if on { "stable" } else { "off" });
+                } else {
+                    let _ = settings::change(&[("with_patcher", Some(Value::Bool(on)))]);
+                }
                 self.refresh();
             }
             Msg::LegacyPick(choice) => {
@@ -437,7 +509,7 @@ impl App {
             }
             Msg::Input(field, value) => self.set_field(field, value),
             Msg::Choose(field) => {
-                return Task::perform(job(choose_file), move |path| Msg::Chosen(field, path));
+                return Task::perform(job(move || choose_file(field)), move |path| Msg::Chosen(field, path));
             }
             Msg::Chosen(field, Some(path)) => self.set_field(field, path),
             Msg::Chosen(_, None) => {}
@@ -468,7 +540,7 @@ impl App {
                         return out::fail("Close osu! first: it writes osu!.db again when it exits.");
                     }
                     for p in &paths {
-                        stable::clear_ban_flag(p)?;
+                        banflag::clear_ban_flag(p)?;
                     }
                     Ok((
                         Some(format!(
@@ -495,9 +567,7 @@ impl App {
                 }
                 self.set_status("Cancelling...", false);
             }
-            Msg::Link(url) => {
-                let _ = games::spawn_detached(Command::new("xdg-open").arg(url));
-            }
+            Msg::Link(url) => open_link(&url),
             Msg::Done(result) => {
                 self.busy = false;
                 self.progress = None;
@@ -547,6 +617,10 @@ impl App {
         let trimmed = value.trim().to_string();
         let stored = (!trimmed.is_empty()).then(|| Value::String(trimmed));
         let key = match field {
+            Field::OsuPath => {
+                self.osu_path_input = value;
+                "osu_path"
+            }
             Field::OsuWine => {
                 self.osu_wine_input = value;
                 "osu_wine"
@@ -565,10 +639,11 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Msg> {
+        let poll = iced::time::every(Duration::from_secs(2)).map(|_| Msg::Poll);
         if self.busy {
-            iced::time::every(Duration::from_millis(100)).map(|_| Msg::Tick)
+            Subscription::batch([poll, iced::time::every(Duration::from_millis(100)).map(|_| Msg::Tick)])
         } else {
-            Subscription::none()
+            poll
         }
     }
 
@@ -633,6 +708,8 @@ impl App {
              rate), display refresh rate control, Vulkan, a latency counter, an osu!stable look for the interface, and \
              gameplay warmed up ahead of time for fewer stutters. Same account, beatmaps and scores; switch back any time."
                 .to_string()
+        } else if cfg!(windows) {
+            format!("Our osu!(lazer) client, made for {SERVER_NAME}. Installed once, then it keeps itself up to date.")
         } else {
             format!("Our osu!(lazer) client, made for {SERVER_NAME}. The launcher downloads its AppImage once and keeps it up to date.")
         };
@@ -640,14 +717,27 @@ impl App {
         let have = lazer.and_then(|l| l.have.clone());
         let latest = lazer.and_then(|l| l.latest.clone()).unwrap_or_default();
         let build = lazer.and_then(|l| l.build.clone());
-        let (state, label) = match (&have, &build) {
-            (None, None) => ("Not installed yet. The list of downloads isn't loaded: check your connection.".to_string(), "Install"),
-            (None, Some(b)) => (format!("Not installed yet. Install downloads {name} {latest}{}, then starts it.", mb(b.size)), "Install"),
-            (Some(h), _) if snap.lazer_needs => (format!("Installed: {h}. {name} {latest} is out: Play updates it first."), "Update"),
-            (Some(h), _) if !latest.is_empty() => (format!("Installed: {h}. Up to date."), "Play"),
-            (Some(h), _) => (format!("Installed: {h}."), "Play"),
+        let (state, label) = if cfg!(windows) {
+            let other = if snap.next { LAZER_NAME } else { LAZER_NEXT_NAME };
+            let setup = self
+                .data
+                .as_ref()
+                .and_then(|d| d.get(if snap.next { "lazer_next" } else { "lazer" }))
+                .and_then(|r| crate::net::Item::from(r.get("windows_x64")));
+            match (&snap.win_lazer, setup) {
+                (Some((_, v)), _) => (format!("Installed: {v}. It keeps itself up to date."), "Play"),
+                (None, _) if snap.win_other_stream => {
+                    (format!("Installing {name} replaces {other} (same game: your scores and settings stay)."), "Install")
+                }
+                (None, Some(s)) => (format!("Not installed yet. Install downloads {name}{} and installs it, then starts it.", mb(s.size)), "Install"),
+                (None, None) => ("Not installed yet. The list of downloads isn't loaded: check your connection.".to_string(), "Install"),
+            }
+        } else {
+            self.linux_lazer_state(name, &have, &latest, &build)
         };
-        let note = if snap.settings.flag("lazer_no_icu") {
+        let note = if cfg!(windows) {
+            String::new()
+        } else if snap.settings.flag("lazer_no_icu") {
             "Starting without ICU (Settings): text, dates and sorting can come out wrong. Installing ICU properly is better.".to_string()
         } else if snap.steam_in_use.is_some() {
             "Starting through steam-run (Settings), which gives it the libraries NixOS keeps elsewhere.".to_string()
@@ -680,10 +770,24 @@ impl App {
         if !note.is_empty() {
             page = page.push(Space::with_height(8)).push(small(note));
         }
-        page.push(Space::with_height(18)).push(play(label, (!self.busy).then_some(Msg::Lazer)))
+        let label = if snap.running_lazer { "Running" } else { label };
+        page.push(Space::with_height(18)).push(play(label, (!self.busy && !snap.running_lazer).then_some(Msg::Lazer)))
+    }
+
+    fn linux_lazer_state(&self, name: &str, have: &Option<String>, latest: &str, build: &Option<crate::net::Item>) -> (String, &'static str) {
+        match (have, build) {
+            (None, None) => ("Not installed yet. The list of downloads isn't loaded: check your connection.".to_string(), "Install"),
+            (None, Some(b)) => (format!("Not installed yet. Install downloads {name} {latest}{}, then starts it.", mb(b.size)), "Install"),
+            (Some(h), _) if self.snap.lazer_needs => (format!("Installed: {h}. {name} {latest} is out: Play updates it first."), "Update"),
+            (Some(h), _) if !latest.is_empty() => (format!("Installed: {h}. Up to date."), "Play"),
+            (Some(h), _) => (format!("Installed: {h}."), "Play"),
+        }
     }
 
     fn stable_page(&self) -> Column<'_, Msg> {
+        if cfg!(windows) {
+            return self.windows_stable_page();
+        }
         let snap = &self.snap;
         let mut page = column![
             heading("Stable"),
@@ -720,38 +824,74 @@ impl App {
                 }));
             }
         }
-        let with_patcher = snap.settings.0.get("with_patcher") != Some(&Value::Bool(false));
-        page = page
-            .push(Space::with_height(18))
-            .push(checkbox("Relax and Autopilot patcher", with_patcher).on_toggle(Msg::Patcher))
+        page = self
+            .patcher_box(page)
+            .push(Space::with_height(10))
+            .push(small("Not tested much under Wine yet: if it fails, tell us on Discord."))
+            .push(Space::with_height(20));
+        let ready = snap.osu_wine.is_some() && snap.osu_exe.is_some();
+        page.push(self.osu_play(if ready { "Play" } else { "Check again" }, Msg::Stable))
+    }
+
+    fn patcher_box<'a>(&self, page: Column<'a, Msg>) -> Column<'a, Msg> {
+        page.push(Space::with_height(18))
+            .push(checkbox("Relax and Autopilot patcher", with_patcher(&self.snap.settings)).on_toggle(Msg::Patcher))
             .push(
                 container(small(
                     "Adds its panel in the game (the wand icon) for Relax, Autopilot and the pp counter. May crash osu! on certain builds.",
                 ))
                 .padding(iced::Padding { left: 28.0, ..Default::default() }),
             )
-            .push(Space::with_height(10))
-            .push(small("Not tested much under Wine yet: if it fails, tell us on Discord."))
-            .push(Space::with_height(20));
-        let ready = snap.osu_wine.is_some() && snap.osu_exe.is_some();
-        page.push(play(if ready { "Play" } else { "Check again" }, (!self.busy).then_some(Msg::Stable)))
+    }
+
+    /// A Play button for osu! (stable or a legacy build): "Running" and grey while osu! runs.
+    fn osu_play<'a>(&self, label: &str, msg: Msg) -> Element<'a, Msg> {
+        if self.snap.running_osu {
+            play("Running", None)
+        } else {
+            play(label, (!self.busy).then_some(msg))
+        }
+    }
+
+    fn windows_stable_page(&self) -> Column<'_, Msg> {
+        let snap = &self.snap;
+        let mut page = column![
+            heading("Stable"),
+            subtle(format!("Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. Install osu! from its own website first.")),
+            Space::with_height(22),
+            text(match &snap.osu_exe {
+                Some(exe) => format!("osu!: {exe}"),
+                None => "osu! wasn't found. Install it from its own website, or choose your osu!.exe:".to_string(),
+            }),
+            Space::with_height(8),
+            self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
+        ];
+        page = self.patcher_box(page).push(Space::with_height(20));
+        page.push(self.osu_play(if snap.osu_exe.is_some() { "Play" } else { "Check again" }, Msg::Stable))
     }
 
     fn legacy_page(&self) -> Column<'_, Msg> {
         let mut page = column![
             heading("Legacy"),
-            subtle(format!(
-                "osu! as it was from 2008 to 2015, patched for {SERVER_NAME}. Each build downloads the first time you play it, \
-                 and runs under Wine."
-            )),
-            Space::with_height(10),
-            subtle(
+            subtle(if cfg!(windows) {
+                format!("osu! as it was from 2008 to 2015, patched for {SERVER_NAME}. Each build downloads the first time you play it.")
+            } else {
+                format!(
+                    "osu! as it was from 2008 to 2015, patched for {SERVER_NAME}. Each build downloads the first time you play it, \
+                     and runs under Wine."
+                )
+            }),
+        ];
+        if !cfg!(windows) {
+            page = page.push(Space::with_height(10)).push(subtle(
                 "Some builds may show an \"Application Error\" box from .NET while you play. If the game is still running, \
-                 don't press OK (that closes osu!): just click back on the game window and carry on."
-            ),
+                 don't press OK (that closes osu!): just click back on the game window and carry on.",
+            ));
+        }
+        page = page.push(column![
             Space::with_height(22),
             pick_list(self.build_choices.as_slice(), self.build.clone(), Msg::LegacyPick).placeholder("Pick a build").width(320).style(dropdown).menu_style(dropdown_menu),
-        ];
+        ]);
         let (state, label) = match (self.selected_build(), &self.snap.legacy_state) {
             (None, _) => (
                 if self.loaded { "No builds in the list right now." } else { "Loading the list of builds..." }.to_string(),
@@ -771,7 +911,7 @@ impl App {
         }
         page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
             row![
-                play(label, (!self.busy && self.selected_build().is_some()).then_some(Msg::Legacy)),
+                if self.selected_build().is_some() { self.osu_play(label, Msg::Legacy) } else { play(label, None) },
                 quiet("Open folder", Some(Msg::LegacyFolder))
             ]
             .spacing(12)
@@ -824,6 +964,9 @@ impl App {
         let steam_placeholder =
             which("steam-run").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "/path/to/steam-run".into());
 
+        if cfg!(windows) {
+            return self.common_settings(column![heading("Settings")]);
+        }
         let mut page = column![
             heading("Settings"),
             section("OSU-WINELLO (FOR STABLE)"),
@@ -862,8 +1005,14 @@ impl App {
         if !icu_hint.is_empty() {
             page = page.push(Space::with_height(8)).push(small(icu_hint));
         }
+        self.common_settings(page)
+    }
 
-        page = page.push(Space::with_height(16)).push(
+    /// Settings both systems have: advanced options, files, the server's links.
+    fn common_settings<'a>(&'a self, page: Column<'a, Msg>) -> Column<'a, Msg> {
+        let snap = &self.snap;
+        let s = &snap.settings;
+        let mut page = page.push(Space::with_height(16)).push(
             button(text(if self.advanced { "▾  Advanced options" } else { "▸  Advanced options" }).color(FG))
                 .padding(0)
                 .style(|_, _| button::Style { background: None, text_color: FG, ..Default::default() })
@@ -905,7 +1054,7 @@ impl App {
                 row![
                     quiet("Open folder", Some(Msg::OpenFolder(root()))),
                     quiet("Check for updates", (!self.busy).then_some(Msg::CheckUpdates)),
-                    quiet(if snap.installed { "Update app menu entries" } else { "Add to app menu" }, (!self.busy).then_some(Msg::Install)),
+                    quiet(install_label(snap.installed), (!self.busy && !(cfg!(windows) && is_portable())).then_some(Msg::Install)),
                 ]
                 .spacing(10),
             )
@@ -1047,13 +1196,46 @@ fn theme() -> Theme {
     )
 }
 
-fn open_folder(folder: &Path) {
-    let _ = std::fs::create_dir_all(folder);
-    let _ = games::spawn_detached(Command::new("xdg-open").arg(folder));
+fn install_label(installed: bool) -> &'static str {
+    match (cfg!(windows), installed) {
+        (true, true) => "Update shortcuts",
+        (true, false) => "Install (Start menu and desktop)",
+        (false, true) => "Update app menu entries",
+        (false, false) => "Add to app menu",
+    }
 }
 
-/// A file picked with zenity or kdialog (whichever the desktop has), or None.
-fn choose_file() -> Option<String> {
+fn open_folder(folder: &Path) {
+    let _ = std::fs::create_dir_all(folder);
+    let opener = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+    let _ = games::spawn_detached(Command::new(opener).arg(folder));
+}
+
+fn open_link(url: &str) {
+    if cfg!(windows) {
+        let _ = games::spawn_detached(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url]));
+    } else {
+        let _ = games::spawn_detached(Command::new("xdg-open").arg(url));
+    }
+}
+
+/// A file picked with the system's dialog (Windows), or zenity / kdialog (whichever the Linux desktop has).
+#[allow(clippy::needless_return)]
+fn choose_file(field: Field) -> Option<String> {
+    #[cfg(windows)]
+    return match field {
+        Field::OsuPath => crate::windows::choose_file("Choose osu!.exe", Some(("osu!", "exe"))),
+        _ => crate::windows::choose_file("Choose a program", None),
+    };
+    #[cfg(unix)]
+    return {
+        let _ = field;
+        choose_linux_file()
+    };
+}
+
+#[cfg(unix)]
+fn choose_linux_file() -> Option<String> {
     let output = if which("zenity").is_some() {
         Command::new("zenity").args(["--file-selection", "--title=Choose a program"]).output().ok()?
     } else {

@@ -1,6 +1,7 @@
 //! The computer: programs on PATH, the distribution, steam-run (NixOS) and ICU.
 
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -11,8 +12,14 @@ use crate::config::LAZER_NAME;
 use crate::out::{fail, say, R};
 use crate::settings::Settings;
 
+#[cfg(unix)]
 pub fn is_executable(path: &Path) -> bool {
     path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+pub fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// A program on PATH, like `shutil.which`.
@@ -22,7 +29,8 @@ pub fn which(name: &str) -> Option<PathBuf> {
         return is_executable(&p).then_some(p);
     }
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| is_executable(p))
+    let names: Vec<String> = if cfg!(windows) && !name.contains('.') { vec![format!("{name}.exe")] } else { vec![name.to_string()] };
+    std::env::split_paths(&path).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| is_executable(p))
 }
 
 /// `realpath`: the path with links resolved, or as it is when it doesn't exist.
@@ -69,6 +77,9 @@ pub fn parse_os_release(text: &str) -> HashMap<String, String> {
 }
 
 pub fn distro_name() -> String {
+    if cfg!(windows) {
+        return "Windows".into();
+    }
     let distro = os_release();
     distro.get("PRETTY_NAME").or_else(|| distro.get("NAME")).cloned().unwrap_or_else(|| "Linux".into())
 }
@@ -92,6 +103,7 @@ pub fn is_nixos() -> bool {
 }
 
 /// Whether a process whose command line matches osu!.exe is running.
+#[cfg(unix)]
 pub fn osu_running() -> bool {
     Command::new("pgrep")
         .args(["-f", r"osu!\.exe"])
@@ -99,6 +111,24 @@ pub fn osu_running() -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+pub fn osu_running() -> bool {
+    crate::windows::running("osu!.exe")
+}
+
+/// Linux: whether TumThai (one of these AppImages) is running: the AppImage runtime gives its processes
+/// APPIMAGE=<the file>.
+#[cfg(unix)]
+pub fn appimage_running(appimages: &[std::path::PathBuf]) -> bool {
+    let wanted: Vec<Vec<u8>> = appimages.iter().map(|p| format!("APPIMAGE={}", p.display()).into_bytes()).collect();
+    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
+    entries.flatten().any(|e| {
+        let name = e.file_name();
+        name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
+            && std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| wanted.iter().any(|w| v == w.as_slice())))
+    })
 }
 
 /// Dotted version numbers: whether `version` is newer than `than` ("1.0.10" > "1.0.9").

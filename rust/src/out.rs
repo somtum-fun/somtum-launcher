@@ -38,7 +38,8 @@ pub fn fail<T>(text: impl Into<String>) -> R<T> {
 }
 
 pub fn has_display() -> bool {
-    ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+    cfg!(windows)
+        || ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
 }
 
 pub fn interactive() -> bool {

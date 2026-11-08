@@ -44,6 +44,11 @@ pub fn game_env(cmd: &mut Command) {
 
 pub fn desktop_dir() -> PathBuf {
     let home = home_dir();
+    if cfg!(windows) {
+        // OneDrive moves the desktop when its backup is on.
+        let onedrive = std::env::var_os("OneDrive").map(|d| PathBuf::from(d).join("Desktop"));
+        return [onedrive, Some(home.join("Desktop"))].into_iter().flatten().find(|d| d.is_dir()).unwrap_or(home);
+    }
     let found = command_output("xdg-user-dir", &["DESKTOP"], Duration::from_secs(5));
     if !found.is_empty() && Path::new(&found).is_dir() && Path::new(&found) != home {
         return PathBuf::from(found);
@@ -165,9 +170,13 @@ pub fn export_logs() -> R<String> {
     z.write_all(system_summary().as_bytes())?;
     add(&mut z, &log_dir(), "launcher", true);
     for folder in LAZER_DATA_DIRS {
-        add(&mut z, &data_home().join(folder).join("logs"), &format!("tumthai/{folder}"), true);
+        add(&mut z, &lazer_data_parent().join(folder).join("logs"), &format!("tumthai/{folder}"), true);
     }
-    if let Some(osu) = find_osu_exe() {
+    if let Some(osu) = find_osu_exe().filter(|_| cfg!(windows)) {
+        if let Some(dir) = Path::new(&osu).parent() {
+            add(&mut z, &dir.join("Logs"), "stable", true);
+        }
+    } else if let Some(osu) = find_osu_exe() {
         if osu.get(1..3) == Some(":\\") {
             let unix = osu[2..].replace('\\', "/");
             if let Some(dir) = Path::new(&unix).parent() {
@@ -191,6 +200,17 @@ pub fn export_logs() -> R<String> {
 
 /// Opens the file manager on the file (selected where the file manager can), else on its folder.
 pub fn show_in_files(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    }
+    #[cfg(unix)]
+    show_in_linux_files(path);
+}
+
+#[cfg(unix)]
+fn show_in_linux_files(path: &Path) {
     let uri = format!("file://{}", percent_path(path));
     let shown = Command::new("dbus-send")
         .args([

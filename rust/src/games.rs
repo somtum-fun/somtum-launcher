@@ -2,8 +2,12 @@
 
 use std::fs;
 use std::io::IsTerminal;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,13 +18,19 @@ use crate::logs::{game_env, log};
 use crate::net::{download, manifest, Item};
 use crate::out::{ask, fail, interactive, say, zenity, Fail, R};
 use crate::settings::{self, Settings};
-use crate::stable::{find_osu_wine, osu_wine, start_otd_relay, winepath};
-use crate::sys::{icu_bypass, icu_help, icu_missing, is_arm, steam_run_prefix, which};
+#[cfg(unix)]
+use crate::stable::{find_osu_wine, osu_wine};
+use crate::stable::{start_otd_relay, winepath};
+use crate::sys::{icu_bypass, icu_help, icu_missing, is_arm, steam_run_prefix};
+#[cfg(unix)]
+use crate::sys::which;
 
 /// Starts a game on its own, so closing the launcher (or its terminal) doesn't close it.
 pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     crate::display::clean_child_env(cmd);
+    // Its own session (Linux) / process group without our console (Windows).
+    #[cfg(unix)]
     // SAFETY: setsid is async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
@@ -28,6 +38,8 @@ pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
             Ok(())
         });
     }
+    #[cfg(windows)]
+    cmd.creation_flags(0x0000_0008 | 0x0000_0200); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     cmd.spawn().map(|_| ())
 }
 
@@ -79,6 +91,7 @@ pub fn lazer_needs_download(state: &LazerState) -> bool {
     state.build.is_some() && (state.have.is_none() || state.have != state.latest)
 }
 
+#[allow(clippy::needless_return)]
 pub fn lazer(args: &[String], forced: Option<bool>) -> R<Option<String>> {
     // TumThai and TumThai!Next are one game in two streams: the one asked for is kept as the pick.
     let mut next = forced;
@@ -90,10 +103,23 @@ pub fn lazer(args: &[String], forced: Option<bool>) -> R<Option<String>> {
     }
     let s = Settings::load();
     let next = next.unwrap_or_else(|| lazer_next_picked(&s));
+    // Windows: TumThai's own installer, then it updates itself.
+    #[cfg(windows)]
+    return {
+        let _ = (args, &s);
+        crate::windows::lazer(next)
+    };
+    #[cfg(unix)]
+    return lazer_appimage_start(args, &s, next);
+}
+
+/// Linux: the AppImage, kept on the list's version by the launcher (it doesn't update itself).
+#[cfg(unix)]
+fn lazer_appimage_start(args: &[String], s: &Settings, next: bool) -> R<Option<String>> {
     let data = manifest(false);
     let name = if next { LAZER_NEXT_NAME } else { LAZER_NAME };
     let appimage = lazer_appimage(next);
-    let state = lazer_state(data.as_ref(), &s, next);
+    let state = lazer_state(data.as_ref(), s, next);
     let prefix = steam_run_prefix(args, false)?; // before downloading: no point getting a game that can't start
 
     // The AppImage doesn't update itself: the launcher keeps it on the list's version.
@@ -179,11 +205,17 @@ pub fn legacy_state(entry: &Build, settings: &Settings) -> LegacyState {
 /// Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's.
 /// With steam-run in front of it where that's wanted (NixOS).
 pub fn legacy_wine(args: &[String]) -> R<Vec<String>> {
+    if cfg!(windows) {
+        // The builds are Windows programs: started as they are.
+        return Ok(vec![]);
+    }
     let mut command = steam_run_prefix(args, false)?;
+    #[cfg(unix)]
     command.extend(legacy_wine_command()?);
     Ok(command)
 }
 
+#[cfg(unix)]
 fn legacy_wine_command() -> R<Vec<String>> {
     let s = Settings::load();
     let osu_wine_cmd = || -> R<Vec<String>> { Ok(vec![osu_wine()?.to_string_lossy().into_owned(), "--wine".into()]) };
@@ -345,7 +377,12 @@ pub fn pick_legacy(builds: &[Build], last: Option<String>) -> Option<String> {
 }
 
 pub fn exe_path() -> PathBuf {
-    std::env::current_exe().map(|p| crate::sys::realpath(&p)).unwrap_or_else(|_| PathBuf::from("somtum"))
+    // Not canonicalized on Windows: that gives \\?\ paths, which shortcuts and the registry would show.
+    let exe = std::env::current_exe();
+    if cfg!(windows) {
+        return exe.unwrap_or_else(|_| PathBuf::from("somtum-launcher.exe"));
+    }
+    exe.map(|p| crate::sys::realpath(&p)).unwrap_or_else(|_| PathBuf::from("somtum"))
 }
 
 #[cfg(test)]

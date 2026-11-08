@@ -1,16 +1,27 @@
-//! Somtum Launcher for Linux: plays somtum.fun's clients.
+//! Somtum Launcher: plays somtum.fun's clients (Linux and Windows).
 
+// A window program on Windows (no console flashing up); command-line runs attach to the terminal they came from.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+// Some of the Linux launcher's helpers have no use on Windows.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
+
+mod banflag;
 mod config;
+#[cfg_attr(windows, path = "display_windows.rs")]
 mod display;
 mod games;
 mod gui;
+#[cfg_attr(windows, path = "install_windows.rs")]
 mod install;
 mod logs;
 mod net;
 mod out;
 mod settings;
+#[cfg_attr(windows, path = "stable_windows.rs")]
 mod stable;
 mod sys;
+#[cfg(windows)]
+mod windows;
 
 use serde_json::Value;
 
@@ -209,10 +220,49 @@ fn run(command: &str, args: &[String]) -> R<Option<String>> {
             say(&text);
             None
         }),
-        "ban-flag" => stable::ban_flag(args),
+        "ban-flag" => banflag::ban_flag(args),
         "menu" => menu(),
         _ => fail(format!("Unknown command \"{command}\". Try: {DATA_NAME} --help")),
     }
+}
+
+/// Windows: output to the terminal it was started from, the setup download installing itself, and --uninstall.
+/// True when that was all there was to do.
+#[cfg(windows)]
+fn windows_start(args: &[String]) -> bool {
+    if !args.is_empty() {
+        windows::attach_console();
+    }
+    if args.first().map(String::as_str) == Some("--uninstall") {
+        let ask = |text: &str| {
+            rfd::MessageDialog::new()
+                .set_title(APP_NAME)
+                .set_description(text)
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes
+        };
+        if ask(&format!("Uninstall {APP_NAME}?")) {
+            let data = root().exists()
+                && ask(&format!(
+                    "Also delete what it downloaded (TumThai's old copies, the legacy builds and their songs and scores)?\n\n{}",
+                    root().display()
+                ));
+            windows::uninstall(data);
+        }
+        return true;
+    }
+    if windows::should_install(args) {
+        logs::log_start();
+        match windows::install() {
+            Ok(_) => {
+                let _ = games::spawn_detached(std::process::Command::new(windows::installed_exe()).current_dir(windows::install_folder()));
+            }
+            Err(e) => tell(&format!("{APP_NAME} couldn't be installed: {e}"), true),
+        }
+        return true;
+    }
+    false
 }
 
 fn lazer_download_due() -> bool {
@@ -223,6 +273,10 @@ fn lazer_download_due() -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if windows_start(&args) {
+        return;
+    }
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             say(&format!("{APP_NAME} {VERSION}: plays {SERVER_NAME}'s clients.\n\n{HELP}"));
