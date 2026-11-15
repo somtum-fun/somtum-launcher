@@ -669,6 +669,7 @@ impl App {
     // ── the window ─────────────────────────────────────────────────────────────────────────────
 
     fn view(&self) -> Element<'_, Msg> {
+        SHOWN.store(true, Ordering::Relaxed);
         let logo = container(image(image::Handle::from_bytes(LOGO)).width(166).height(62).content_fit(iced::ContentFit::Contain))
             .padding(iced::Padding { top: 26.0, right: 22.0, bottom: 22.0, left: 22.0 });
         let mut rail = column![logo];
@@ -1278,6 +1279,14 @@ fn window_settings(size: Size, min: Option<Size>, resizable: bool) -> window::Se
 
 /// The launcher's window. `auto_lazer`: start TumThai right away and close once it's started.
 /// Err when no window can be opened here (then the caller falls back to the menu).
+/// Set once the window has drawn: a failure after that is the launcher's own, not the window failing to open.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the window got as far as drawing (see run).
+pub fn shown() -> bool {
+    SHOWN.load(Ordering::Relaxed)
+}
+
 pub fn run(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
     // iced stops with a panic when the window can't open (not with an error): caught, so the menu can take over.
     let opened = std::panic::catch_unwind(move || run_window(page, auto_lazer));

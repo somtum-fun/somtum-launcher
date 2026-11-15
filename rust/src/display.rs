@@ -4,8 +4,8 @@
 //! in /nix/store, where programs from elsewhere don't look, so there it can't open as it is. Then, in order:
 //! - Wayland's libraries missing but X11's there (XWayland): open on X11.
 //! - NixOS: find them in /nix/store and start again with them on LD_LIBRARY_PATH (games get the old one back).
-//! - steam-run installed: start again inside it (it gives programs the usual library folders).
-//! - Else: no window; the caller shows the menu in the terminal with how to fix it.
+//! - Else: no window. The caller then tries steam-run (retry_in_steam_run, also when the window itself failed to
+//!   open), and shows the menu in the terminal with how to fix it when that can't help.
 
 use std::ffi::CString;
 use std::os::unix::process::CommandExt;
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::logs::log;
-use crate::sys::{find_steam_run, is_nixos};
+use crate::sys::{find_steam_run, is_nixos, steam_run_choice};
 
 const WAYLAND_LIBS: &[&str] = &["libwayland-client.so.0", "libwayland-cursor.so.0", "libxkbcommon.so.0"];
 const X11_LIBS: &[&str] =
@@ -108,14 +108,24 @@ pub fn prepare(args: &[String]) -> Result<(), String> {
             log(&format!("Window: couldn't start again ({error})"));
         }
     }
-    if let Some(steam_run) = find_steam_run() {
-        if var(IN_STEAM_RUN).is_none() {
-            log(&format!("Window: starting again inside {}", steam_run.display()));
-            let error = Command::new(steam_run).arg(crate::games::exe_path()).args(args).env(RETRIED, "1").env(IN_STEAM_RUN, "1").exec();
-            log(&format!("Window: couldn't start inside steam-run ({error})"));
-        }
-    }
     Err(why)
+}
+
+/// The window couldn't open (its libraries, or the window itself): start again inside steam-run, which gives
+/// programs the usual library folders, when it's installed, not chosen off, and not in use already.
+/// Returns only when that didn't happen.
+pub fn retry_in_steam_run(args: &[String], why: &str) {
+    if var(IN_STEAM_RUN).is_some() || steam_run_choice(args) == "never" {
+        return;
+    }
+    let Some(steam_run) = find_steam_run() else { return };
+    log(&format!("Window: couldn't open ({why}), starting again inside {}", steam_run.display()));
+    let mut cmd = Command::new(&steam_run);
+    cmd.arg(crate::games::exe_path()).args(args);
+    // The library path from before any /nix/store folders were added: steam-run's own folders are the fix now.
+    clean_child_env(&mut cmd);
+    let error = cmd.env(RETRIED, "1").env(IN_STEAM_RUN, "1").exec();
+    log(&format!("Window: couldn't start inside steam-run ({error})"));
 }
 
 /// For each library, a folder in /nix/store that has it (any version: they keep their ABI). None when one is missing.

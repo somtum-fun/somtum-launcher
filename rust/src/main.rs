@@ -52,7 +52,9 @@ Any of lazer, stable and legacy also take:
   --no-icu                        start TumThai without ICU (lazer only)
 
 And, kept in the settings:
-  somtum set steam-run auto|always|never   auto: used on NixOS when steam-run is installed
+  somtum set steam-run auto|always|never   auto: used on NixOS when steam-run is installed; the launcher's
+                                           own window also starts again inside it when it can't open
+                                           (any distribution, unless never)
   somtum set no-icu on|off                 TumThai without ICU: it starts where libicu is missing, but
                                            text, dates and sorting can come out wrong. Install ICU instead
                                            where you can (on NixOS, steam-run brings its own).
@@ -299,6 +301,9 @@ fn main() {
         None if has_display() => match display::prepare(&args).and_then(|_| gui::run(None, false)) {
             Ok(()) => Ok(None),
             Err(e) => {
+                if !gui::shown() {
+                    display::retry_in_steam_run(&args, &e);
+                }
                 logs::log(&format!("No window ({e}): the menu instead"));
                 if interactive() {
                     say(&format!("{}\n", display::help()));
@@ -311,7 +316,12 @@ fn main() {
         Some((command, rest)) if command == "lazer" && rest.is_empty() && !interactive() && has_display() && lazer_download_due() => {
             match display::prepare(&args).and_then(|_| gui::run(Some(gui::Page::Lazer), true)) {
                 Ok(()) => Ok(None),
-                Err(_) => run(command, rest),
+                Err(e) => {
+                    if !gui::shown() {
+                        display::retry_in_steam_run(&args, &e);
+                    }
+                    run(command, rest)
+                }
             }
         }
         Some((command, rest)) => run(command, rest),
