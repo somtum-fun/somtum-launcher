@@ -27,6 +27,9 @@ use crate::sys::{self, which};
 
 const LOGO: &[u8] = include_bytes!("../../linux/assets/logo.png");
 const ICON: &[u8] = include_bytes!("../../linux/assets/somtum-launcher-256.png");
+/// Advanced options' ▸, drawn rather than typed: many fonts (Fira Sans, Noto Sans, Segoe UI) have no ▸/▾,
+/// and the window showed a box where none of the installed ones did.
+const ARROW: &[u8] = include_bytes!("../assets/arrow.png");
 
 // The Windows launcher's colours.
 const BG: Color = rgb(0x1E1E1E);
@@ -79,6 +82,11 @@ fn windows_font(file: &str) -> bool {
     [system, user].into_iter().flatten().any(|p| p.is_file())
 }
 
+fn arrow() -> image::Handle {
+    static H: std::sync::OnceLock<image::Handle> = std::sync::OnceLock::new();
+    H.get_or_init(|| image::Handle::from_bytes(ARROW)).clone()
+}
+
 fn ui_font() -> Font {
     Font::with_name(ui_family())
 }
@@ -104,6 +112,11 @@ fn bold() -> Font {
         };
         Font { weight, ..ui_font() }
     })
+}
+
+/// Body text at 14px, as in the C# launcher (iced's own default is 16, which made everything look big).
+fn text_settings() -> iced::Settings {
+    iced::Settings { default_text_size: iced::Pixels(14.0), ..Default::default() }
 }
 
 fn mono() -> Font {
@@ -1033,7 +1046,18 @@ impl App {
         let snap = &self.snap;
         let s = &snap.settings;
         let mut page = page.push(Space::with_height(16)).push(
-            button(text(if self.advanced { "▾  Advanced options" } else { "▸  Advanced options" }).color(FG))
+            button(
+                row![
+                    image(arrow()).width(10).height(10).rotation(iced::Rotation::Floating(iced::Radians(if self.advanced {
+                        std::f32::consts::FRAC_PI_2
+                    } else {
+                        0.0
+                    }))),
+                    text("Advanced options").color(FG),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            )
                 .padding(0)
                 .style(|_, _| button::Style { background: None, text_color: FG, ..Default::default() })
                 .on_press(Msg::Advanced),
@@ -1297,6 +1321,7 @@ fn run_window(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
     out::open_ui();
     iced::application(APP_NAME, App::update, App::view)
         .subscription(App::subscription)
+        .settings(text_settings())
         .default_font(ui_font())
         .theme(|_| theme())
         .window(window_settings(Size::new(820.0, 560.0), Some(Size::new(760.0, 480.0)), true))
@@ -1334,7 +1359,8 @@ pub fn message(body: &str, error: bool) {
     }
     let _ = std::panic::catch_unwind(move || {
         iced::application(APP_NAME, update, view)
-            .default_font(ui_font())
+            .settings(text_settings())
+        .default_font(ui_font())
             .theme(|_| theme())
             .window(window_settings(Size::new(460.0, 200.0), None, false))
             .run_with(move || (state, Task::none()))
