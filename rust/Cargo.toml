@@ -1,6 +1,6 @@
 [package]
 name = "somtum"
-version = "2.1.1"
+version = "2.2.0"
 edition = "2021"
 description = "Somtum Launcher: plays somtum.fun's clients"
 publish = false

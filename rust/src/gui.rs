@@ -22,6 +22,7 @@ use crate::net::manifest;
 use crate::out::{self, Fail, R};
 use crate::settings::{self, Settings};
 use crate::stable;
+use crate::stable_client;
 use crate::banflag;
 use crate::sys::{self, which};
 
@@ -209,6 +210,8 @@ pub enum Msg {
     Stream(Choice),
     Lazer,
     Stable,
+    ClientStream(Choice),
+    Client,
     Patcher(bool),
     LegacyPick(Choice),
     Legacy,
@@ -251,6 +254,11 @@ struct Snapshot {
     /// TumThai (either stream) / osu! (stable or a legacy build) running now.
     running_lazer: bool,
     running_osu: bool,
+    /// Our stable client: the stream picked, its build in the list and its state, the player's osu! folder.
+    client_stream: String,
+    client_build: Option<stable_client::ClientBuild>,
+    client_state: Option<stable_client::State>,
+    osu_dir: Option<PathBuf>,
     /// Windows: the stream's installed TumThai and its version; whether the other stream is installed instead.
     win_lazer: Option<(PathBuf, String)>,
     win_other_stream: bool,
@@ -288,6 +296,7 @@ struct App {
     build_choices: Vec<Choice>,
     build: Option<Choice>,
     streams: Vec<Choice>,
+    client_streams: Vec<Choice>,
     wine_choices: Vec<Choice>,
     steam_choices: Vec<Choice>,
     osu_path_input: String,
@@ -333,6 +342,7 @@ impl App {
             build_choices: vec![],
             build: None,
             streams,
+            client_streams: choices(&[("stable40", "Stable"), ("cuttingedge", "Cutting Edge")]),
             wine_choices: choices(&[
                 ("auto", "Automatic: osu-winello's, else the system's"),
                 ("osu-wine", "osu-winello's Wine"),
@@ -367,7 +377,16 @@ impl App {
         let settings = Settings::load();
         let next = games::lazer_next_picked(&settings);
         let lazer = games::lazer_state(self.data.as_ref(), &settings, next);
+        let client_stream = stable_client::picked_stream(&settings);
+        let client_build = stable_client::list(self.data.as_ref()).into_iter().find(|b| b.stream == client_stream);
+        let client_state = client_build.as_ref().map(|b| stable_client::state(b, &settings)).or_else(|| {
+            stable_client::client_dir(&client_stream).join(stable_client::EXE).exists().then_some(stable_client::State::Ready)
+        });
         self.snap = Snapshot {
+            client_stream,
+            client_build,
+            client_state,
+            osu_dir: stable_client::find_osu_dir(),
             next,
             lazer_needs: games::lazer_needs_download(&lazer),
             lazer: Some(lazer),
@@ -380,7 +399,7 @@ impl App {
             installed: install::is_installed(),
             legacy_state: self.selected_build().map(|b| games::legacy_state(b, &settings)),
             running_lazer: lazer_running(),
-            running_osu: sys::osu_running(),
+            running_osu: sys::osu_running() || stable_client::running(),
             #[cfg(windows)]
             win_lazer: crate::windows::lazer_installed(next),
             #[cfg(not(windows))]
@@ -489,7 +508,7 @@ impl App {
             Msg::Lazer => return self.run(|| games::lazer(&[], None).map(|t| (t, After::Nothing))),
             Msg::Poll => {
                 self.snap.running_lazer = lazer_running();
-                self.snap.running_osu = sys::osu_running();
+                self.snap.running_osu = sys::osu_running() || stable_client::running();
             }
             Msg::Stable if cfg!(windows) => {
                 if self.snap.osu_exe.is_none() {
@@ -516,6 +535,22 @@ impl App {
                 }
                 let args: Vec<String> = if with_patcher(&self.snap.settings) { vec![] } else { vec!["--no-patcher".into()] };
                 return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
+            }
+            Msg::ClientStream(choice) => {
+                if self.snap.client_stream != choice.key {
+                    let _ = settings::set_str("stable_client_stream", &choice.key);
+                    self.refresh();
+                }
+            }
+            Msg::Client => {
+                if self.snap.osu_dir.is_none() {
+                    self.refresh();
+                    if self.snap.osu_dir.is_none() {
+                        self.set_status("Your osu! folder wasn't found yet.", true);
+                        return Task::none();
+                    }
+                }
+                return self.run(|| stable_client::stable_client(&[]).map(|t| (t, After::Nothing)));
             }
             Msg::Patcher(on) => {
                 if cfg!(windows) {
@@ -824,12 +859,13 @@ impl App {
         let snap = &self.snap;
         let mut page = column![
             heading("Stable"),
-            subtle(format!(
-                "Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. On Linux it runs through osu-winello, \
-                 which installs osu! with a Wine made for it."
-            )),
-            Space::with_height(22),
         ];
+        page = self.client_box(page).push(Space::with_height(30)).push(section("YOUR OWN OSU!(STABLE)")).push(Space::with_height(8));
+        page = page.push(subtle(format!(
+            "Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. On Linux it runs through osu-winello, \
+             which installs osu! with a Wine made for it."
+        )))
+        .push(Space::with_height(22));
         match (&snap.osu_wine, &snap.osu_exe) {
             (None, _) => {
                 page = page.push(text("osu-winello isn't installed. Install it first:")).push(Space::with_height(10)).push(
@@ -866,6 +902,63 @@ impl App {
         page.push(self.osu_play(if ready { "Play" } else { "Check again" }, Msg::Stable))
     }
 
+    /// Our own stable client: its stream, what's installed, and Play (which downloads it first when needed).
+    fn client_box<'a>(&'a self, page: Column<'a, Msg>) -> Column<'a, Msg> {
+        let snap = &self.snap;
+        let picked = pick(&self.client_streams, &snap.client_stream);
+        let (state, label) = match (&snap.client_build, snap.client_state) {
+            (_, _) if snap.osu_dir.is_none() => (
+                if cfg!(windows) {
+                    "It plays from your osu! folder (songs, skins, settings), which wasn't found: install osu! from its own website \
+                     and start it once, or choose your osu!.exe below."
+                        .to_string()
+                } else {
+                    "It plays from your osu! folder (songs, skins, settings), which wasn't found: install osu! with osu-winello \
+                     and start it once."
+                        .to_string()
+                },
+                "Check again",
+            ),
+            (None, None) => (
+                if self.loaded { "Not in the list yet." } else { "Loading the list..." }.to_string(),
+                "Play",
+            ),
+            (Some(b), None | Some(stable_client::State::Missing)) => {
+                (format!("Not downloaded yet{}. Install downloads it, then starts it.", mb(b.item.as_ref().and_then(|i| i.size))), "Install")
+            }
+            (Some(b), Some(stable_client::State::Outdated)) => {
+                (format!("Installed. A newer build is out{}: Play updates it first.", mb(b.item.as_ref().and_then(|i| i.size))), "Update")
+            }
+            (_, Some(_)) => ("Installed.".to_string(), "Play"),
+        };
+        let mut page = page
+            .push(section("SOMTUM STABLE CLIENT"))
+            .push(Space::with_height(8))
+            .push(subtle(format!(
+                "osu!(stable) built for {SERVER_NAME}, with the anti-cheat inside: no patcher to start. It keeps its own folder and \
+                 plays from your osu! folder's songs, skins and settings."
+            )))
+            .push(Space::with_height(14))
+            .push(
+                pick_list(self.client_streams.as_slice(), Some(picked), Msg::ClientStream)
+                    .width(320)
+                    .style(dropdown)
+                    .menu_style(dropdown_menu),
+            );
+        if let Some(dir) = &snap.osu_dir {
+            page = page.push(Space::with_height(8)).push(small(format!("osu! folder: {}", dir.display())));
+        }
+        let folder = Some(stable_client::client_dir(&snap.client_stream)).filter(|f| f.is_dir()).unwrap_or_else(root);
+        page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
+            row![
+                self.osu_play(label, Msg::Client),
+                quiet("Open folder", Some(Msg::OpenFolder(folder)))
+            ]
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        )
+    }
+
     fn patcher_box<'a>(&self, page: Column<'a, Msg>) -> Column<'a, Msg> {
         page.push(Space::with_height(18))
             .push(checkbox("Relax and Autopilot patcher", with_patcher(&self.snap.settings)).on_toggle(Msg::Patcher))
@@ -890,6 +983,9 @@ impl App {
         let snap = &self.snap;
         let mut page = column![
             heading("Stable"),
+        ];
+        page = self.client_box(page).push(Space::with_height(30)).push(section("YOUR OWN OSU!(STABLE)")).push(Space::with_height(8));
+        page = page.push(column![
             subtle(format!("Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. Install osu! from its own website first.")),
             Space::with_height(22),
             text(match &snap.osu_exe {
@@ -898,7 +994,7 @@ impl App {
             }),
             Space::with_height(8),
             self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
-        ];
+        ]);
         page = self.patcher_box(page).push(Space::with_height(20));
         page.push(self.osu_play(if snap.osu_exe.is_some() { "Play" } else { "Check again" }, Msg::Stable))
     }

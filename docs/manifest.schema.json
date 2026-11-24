@@ -64,6 +64,15 @@
     "lazer_next": { "$ref": "#/$defs/lazerRelease" },
     "patcher": { "$ref": "#/$defs/versionedFile", "description": "The Somtum Patcher; stable is started through it." },
     "anticheat": { "$ref": "#/$defs/versionedFile", "description": "Same file as patcher, kept for older readers." },
+    "stable_client": {
+      "type": "object",
+      "description": "Our own stable client (Somtum.Client: somtum-stable.exe and its dlls in one zip, no folder inside), per stream. version is what it logs in with (b<date>[.n]somtum<R>[stream]). Optional: launchers without it ignore it.",
+      "additionalProperties": false,
+      "properties": {
+        "stable40": { "$ref": "#/$defs/versionedFile" },
+        "cuttingedge": { "$ref": "#/$defs/versionedFile" }
+      }
+    },
     "legacy": {
       "type": "array",
       "description": "Newest first.",

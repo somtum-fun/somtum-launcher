@@ -19,6 +19,7 @@ mod out;
 mod settings;
 #[cfg_attr(windows, path = "stable_windows.rs")]
 mod stable;
+mod stable_client;
 mod sys;
 #[cfg(windows)]
 mod windows;
@@ -38,6 +39,11 @@ const HELP: &str = "\
   somtum stable [--no-patcher]
                               your osu!(stable) through osu-winello, with our anti-cheat and, unless
                               --no-patcher, the Relax/Autopilot patcher
+  somtum stable-client [--stream stable40|cuttingedge]
+                              our own stable client with the anti-cheat inside, on your osu! folder's songs,
+                              skins and settings (downloaded the first time, in its own folder); the stream
+                              asked for is kept
+  somtum stable-client --list the streams
   somtum legacy [BUILD]       a patched 2008-2015 build (downloaded the first time); no BUILD: the last one
   somtum legacy --list        the builds
   somtum menu                 the menu
@@ -46,7 +52,7 @@ const HELP: &str = "\
   somtum set                  the settings below
   somtum --version
 
-Any of lazer, stable and legacy also take:
+Any of lazer, stable, stable-client and legacy also take:
   --steam-run / --no-steam-run    start the game inside steam-run (NixOS and other distributions that
                                   don't keep libraries where the games look), whatever the setting says
   --no-icu                        start TumThai without ICU (lazer only)
@@ -151,6 +157,7 @@ fn menu() -> R<Option<String>> {
     let choices = [
         ("lazer", format!("{LAZER_NAME} (lazer)")),
         ("lazer-next", format!("{LAZER_NEXT_NAME} (TumThai's performance stream)")),
+        ("stable-client", "Somtum stable client (osu!(stable) with the anti-cheat inside)".into()),
         ("stable", "osu!(stable), with the Relax/Autopilot patcher".into()),
         ("stable-plain", "osu!(stable), without the patcher".into()),
         ("legacy", "Legacy client (2008-2015)".into()),
@@ -168,7 +175,7 @@ fn menu() -> R<Option<String>> {
             "--hide-column=1",
             "--print-column=1",
             "--width=440",
-            "--height=370",
+            "--height=400",
         ]);
         for (key, label) in &choices {
             cmd.args([key, label.as_str()]);
@@ -209,6 +216,7 @@ fn run(command: &str, args: &[String]) -> R<Option<String>> {
         "lazer" => games::lazer(args, None),
         "lazer-next" | "lazer_next" => games::lazer(args, Some(true)),
         "stable" => stable::stable(args),
+        "stable-client" => stable_client::stable_client(args),
         "legacy" => games::legacy(args),
         "update" => install::update().map(|_| None),
         "install" => install::install(),
