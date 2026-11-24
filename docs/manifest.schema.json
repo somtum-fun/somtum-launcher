@@ -15,6 +15,12 @@
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       }
     },
+    "stableClientBuild": {
+      "allOf": [{ "$ref": "#/$defs/versionedFile" }],
+      "properties": {
+        "exe": { "$ref": "#/$defs/file", "description": "somtum-stable.exe on its own, taken from the zip (the download page's no-launcher option; it installs the rest itself)." }
+      }
+    },
     "versionedFile": {
       "allOf": [{ "$ref": "#/$defs/file" }],
       "required": ["version"],
@@ -69,8 +75,8 @@
       "description": "Our own stable client (Somtum.Client: somtum-stable.exe and its dlls in one zip, no folder inside), per stream. version is what it logs in with (b<date>[.n]somtum<R>[stream]). Optional: launchers without it ignore it.",
       "additionalProperties": false,
       "properties": {
-        "stable40": { "$ref": "#/$defs/versionedFile" },
-        "cuttingedge": { "$ref": "#/$defs/versionedFile" }
+        "stable40": { "$ref": "#/$defs/stableClientBuild" },
+        "cuttingedge": { "$ref": "#/$defs/stableClientBuild" }
       }
     },
     "legacy": {

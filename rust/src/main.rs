@@ -64,8 +64,10 @@ And, kept in the settings:
   somtum set no-icu on|off                 TumThai without ICU: it starts where libicu is missing, but
                                            text, dates and sorting can come out wrong. Install ICU instead
                                            where you can (on NixOS, steam-run brings its own).
-  somtum set logging on|off                the legacy builds and stable's anti-cheat write logs, for a crash
-                                           report (it can cost a little performance; TumThai always logs)
+  somtum set logging on|off                everything started writes a log, for a crash report: each game's
+                                           output (Wine/osu-wine, TumThai, the stable client, the legacy
+                                           builds), TumThai's installer and the anti-cheat; it can cost a
+                                           little performance. Crashes right at start are reported either way
 
   somtum export-logs                       every log in one zip on your Desktop, ready to send with a report
   somtum ban-flag [--remove]               finds (or removes) the flag a server's ban leaves in osu!.db, which
@@ -81,7 +83,7 @@ fn set_help() -> String {
     format!(
         "somtum set steam-run auto|always|never   steam-run for the games (NixOS)\n\
          somtum set no-icu on|off                 start {LAZER_NAME} without ICU\n\
-         somtum set logging on|off                the games write logs, for a crash report\n\
+         somtum set logging on|off                everything started writes a log (games' output, installer), for a crash report\n\
          somtum set                               what they are now"
     )
 }

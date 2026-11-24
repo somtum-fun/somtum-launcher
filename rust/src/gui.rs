@@ -1167,8 +1167,10 @@ impl App {
                 .push(Space::with_height(8))
                 .push(checkbox("Record logs (for crash reports)", s.flag("logging")).on_toggle(Msg::Logging))
                 .push(indented(small(format!(
-                    "The legacy builds and stable's anti-cheat write logs while this is on, which helps us find what crashed. \
-                     It can cost a little performance, so turn it off once you've sent your report. {LAZER_NAME} always keeps its own logs."
+                    "While this is on, everything the launcher starts writes a log: each game's own output (Wine and osu-wine \
+                     on Linux, {LAZER_NAME}, the stable client, the legacy builds), {LAZER_NAME}'s installer, and the anti-cheat. \
+                     It helps us find what crashed. It can cost a little performance, so turn it off once you've sent your report. \
+                     Export logs puts them all in one zip."
                 ))))
                 .push(Space::with_height(8))
                 .push(quiet("Export logs", (!self.busy).then_some(Msg::ExportLogs)))

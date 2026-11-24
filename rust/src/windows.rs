@@ -154,6 +154,11 @@ pub fn stable(with_patcher: bool) -> R<Option<String>> {
     }
     cmd.current_dir(stable_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
     game_env(&mut cmd);
+    if let Some((_, file)) = crate::logs::output_file("stable-patcher", &cmd) {
+        if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
+            cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
+        }
+    }
     let recording = if Settings::load().flag("logging") { " (recording logs)" } else { "" };
     log(&format!(
         "Starting stable{}{}{recording}: {}",
@@ -240,7 +245,25 @@ pub fn lazer(next: bool) -> R<Option<String>> {
         say(&format!("Installing {name}..."));
         // --silent: no dialogs. It installs into %LocalAppData%\<app> (over the other stream if that's there) and
         // adds the Start menu and installed-apps entries.
-        let status = Command::new(&exe).arg("--silent").creation_flags(CREATE_NO_WINDOW).status();
+        let mut setup = Command::new(&exe);
+        setup.arg("--silent").creation_flags(CREATE_NO_WINDOW);
+        // Record logs: the installer's own detailed log (Velopack's --verbose --log).
+        if crate::logs::recording() {
+            let dir = log_dir().join("games");
+            let _ = fs::create_dir_all(&dir);
+            let file = dir.join(format!("tumthai-installer-{}.log", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            setup.arg("--verbose").arg("--log").arg(&file);
+            log(&format!("{name}'s installer log: {}", file.display()));
+        }
+        log(&format!("Installing {name}: {} --silent", exe.display()));
+        let status = setup.status();
+        log(&format!(
+            "{name}'s installer finished: {}",
+            match &status {
+                Ok(s) => format!("exit code {}", s.code().unwrap_or(-1)),
+                Err(e) => format!("didn't start ({e})"),
+            }
+        ));
         remove(&exe);
         match status {
             Ok(s) if s.success() => {}
@@ -256,7 +279,8 @@ pub fn lazer(next: bool) -> R<Option<String>> {
     say(&format!("Starting {name}..."));
     let mut cmd = Command::new(&exe);
     cmd.current_dir(exe.parent().unwrap_or(Path::new(".")));
-    crate::games::spawn_detached(&mut cmd).map_err(|e| Fail(format!("{name} couldn't start ({e}).")))?;
+    let (child, output) = crate::games::spawn_logged(&mut cmd, "tumthai").map_err(|e| Fail(format!("{name} couldn't start ({e}).")))?;
+    crate::games::watch(child, name, output)?;
     Ok(Some(format!("{name} started.")))
 }
 

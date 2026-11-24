@@ -34,11 +34,61 @@ pub fn log_start() {
     log(&format!("System: {}, kernel {}, {}", distro_name(), kernel(), machine()));
 }
 
+/// Record logs (Settings → Advanced): the games write logs, and what the launcher starts has its output kept.
+pub fn recording() -> bool {
+    Settings::load().flag("logging")
+}
+
+/// Where a started program's output goes while Record logs is on: logs/games/<name>-<time>.log, which starts with
+/// what was run (program, arguments, folder, the variables the launcher set). The newest 10 per name are kept.
+pub fn output_file(name: &str, cmd: &Command) -> Option<(PathBuf, fs::File)> {
+    if !recording() {
+        return None;
+    }
+    let dir = log_dir().join("games");
+    fs::create_dir_all(&dir).ok()?;
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' }).collect();
+    prune(&dir, &safe, 9);
+    let path = dir.join(format!("{safe}-{}.log", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    let mut f = fs::File::create(&path).ok()?;
+    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let _ = writeln!(f, "# {APP_NAME} {VERSION}, {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S %z"));
+    let _ = writeln!(f, "# program: {}", cmd.get_program().to_string_lossy());
+    let _ = writeln!(f, "# arguments: {}", args.join(" "));
+    if let Some(dir) = cmd.get_current_dir() {
+        let _ = writeln!(f, "# folder: {}", dir.display());
+    }
+    for (k, v) in cmd.get_envs() {
+        let _ = writeln!(f, "# env: {}={}", k.to_string_lossy(), v.map(|v| v.to_string_lossy().into_owned()).unwrap_or_else(|| "(removed)".into()));
+    }
+    let _ = writeln!(f, "# ---- output ----");
+    log(&format!("{name}'s output: {}", path.display()));
+    Some((path, f))
+}
+
+/// Keeps the newest `keep` logs/games/<name>-*.log.
+fn prune(dir: &Path, name: &str, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut files: Vec<(PathBuf, SystemTime)> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{name}-")))
+        .filter_map(|e| Some((e.path(), e.metadata().ok()?.modified().ok()?)))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    for (path, _) in files.into_iter().skip(keep) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// What a Wine game is started with: with Record logs on, where it writes its log (pkms, the legacy builds).
 pub fn game_env(cmd: &mut Command) {
-    if Settings::load().flag("logging") {
+    if recording() {
         let _ = fs::create_dir_all(log_dir());
         cmd.env("SOMTUM_LOG", "1").env("SOMTUM_LOG_DIR", winepath(&log_dir()));
+        // Wine: its errors, and each DLL it loads (what a game crash or the anti-cheat's module check is about).
+        if std::env::var_os("WINEDEBUG").is_none() {
+            cmd.env("WINEDEBUG", "fixme-all,err+all,+loaddll");
+        }
     }
 }
 
@@ -87,7 +137,17 @@ fn system_summary() -> String {
         format!("System: {}, kernel {}, {}", distro_name(), kernel(), machine()),
         format!("Graphics: {}", if graphics.is_empty() { "unknown".into() } else { graphics.join("; ") }),
         format!("Wine (system): {}", if wine.is_empty() { "not found" } else { &wine }),
-        format!("osu-winello's Wine: {}", if find_osu_wine().is_some() { "found" } else { "not found" }),
+        format!(
+            "osu-winello's Wine: {}",
+            match find_osu_wine() {
+                Some(p) => {
+                    let v = command_output(&p.to_string_lossy(), &["--wine", "--version"], Duration::from_secs(10));
+                    format!("{} ({})", p.display(), if v.is_empty() { "version unknown" } else { &v })
+                }
+                None => "not found".into(),
+            }
+        ),
+        format!("osu-winello's osu!: {}", find_osu_exe().unwrap_or_else(|| "not found".into())),
         format!("Wine for legacy: {}", s.str("legacy_wine").unwrap_or_else(|| "auto".into())),
         format!(
             "steam-run: {}; start without ICU: {}",
@@ -171,6 +231,10 @@ pub fn export_logs() -> R<String> {
     add(&mut z, &log_dir(), "launcher", true);
     for folder in LAZER_DATA_DIRS {
         add(&mut z, &lazer_data_parent().join(folder).join("logs"), &format!("tumthai/{folder}"), true);
+    }
+    // Windows: TumThai's installer and updater (Velopack) log next to the installed app.
+    if cfg!(windows) {
+        add(&mut z, &local_app_data().join(LAZER_PACK_ID), "tumthai/installer", false);
     }
     if let Some(osu) = find_osu_exe().filter(|_| cfg!(windows)) {
         if let Some(dir) = Path::new(&osu).parent() {

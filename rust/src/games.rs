@@ -27,7 +27,75 @@ use crate::sys::which;
 
 /// Starts a game on its own, so closing the launcher (or its terminal) doesn't close it.
 pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    detach(cmd).spawn().map(|_| ())
+}
+
+/// spawn_detached for a game: with Record logs on, its output goes to logs/games/<name>-<time>.log.
+pub fn spawn_logged(cmd: &mut Command, name: &str) -> std::io::Result<(std::process::Child, Option<PathBuf>)> {
+    crate::display::clean_child_env(cmd);
+    let output = crate::logs::output_file(name, cmd);
+    match &output {
+        Some((_, file)) => {
+            let err = file.try_clone()?;
+            cmd.stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(err));
+        }
+        None => {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+    let child = detach(cmd).spawn()?;
+    log(&format!("{name} started (pid {})", child.id()));
+    Ok((child, output.map(|(path, _)| path)))
+}
+
+/// Gives a game a few seconds: one that closes with an error straight away is reported (instead of "started"),
+/// pointing at its output. Then its exit code and run time go in the launcher's log whenever it ends.
+pub fn watch(mut child: std::process::Child, name: &str, output: Option<PathBuf>) -> R<()> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(4) {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                log(&format!("{name} ended after {:.1} s, exit code {}", started.elapsed().as_secs_f32(), exit_text(&status)));
+                if status.success() {
+                    return Ok(()); // a starter that hands over to the game (Velopack's stub, a wrapper)
+                }
+                let more = match &output {
+                    Some(path) => format!("Its output is in {}.", path.display()),
+                    None => "Turn on Record logs (Settings → Advanced) and try again to see why.".into(),
+                };
+                return fail(format!("{name} closed right after starting (exit code {}). {more}", exit_text(&status)));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(_) => return Ok(()),
+        }
+    }
+    let name = name.to_string();
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait() {
+            log(&format!("{name} ended after {:.0} s, exit code {}", started.elapsed().as_secs_f32(), exit_text(&status)));
+        }
+    });
+    Ok(())
+}
+
+fn exit_text(status: &std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("signal {signal}");
+        }
+    }
+    match status.code() {
+        Some(code) if !(0..=255).contains(&code) => format!("0x{:08X}", code as u32),
+        Some(code) => code.to_string(),
+        None => "unknown".into(),
+    }
+}
+
+fn detach(cmd: &mut Command) -> &mut Command {
+    cmd.stdin(Stdio::null());
     crate::display::clean_child_env(cmd);
     // Its own session (Linux) / process group without our console (Windows).
     #[cfg(unix)]
@@ -40,11 +108,11 @@ pub fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     cmd.creation_flags(0x0000_0008 | 0x0000_0200); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    cmd.spawn().map(|_| ())
+    cmd
 }
 
 pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str, &str)]) -> R<()> {
-    log(&format!("Starting: {}", command.join(" ")));
+    log(&format!("Starting: {} (in {})", command.join(" "), cwd.display()));
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).current_dir(cwd);
     for (k, v) in envs {
@@ -53,7 +121,12 @@ pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str,
     if with_game_env {
         game_env(&mut cmd);
     }
-    spawn_detached(&mut cmd).map_err(|e| Fail(format!("{} couldn't start ({e}).", command[0])))
+    // Named after what's started (the AppImage or the .exe, not the steam-run or Wine in front of it).
+    let target = command.last().map(String::as_str).unwrap_or("game");
+    let name = target.rsplit(['/', '\\']).next().unwrap_or(target);
+    let name = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
+    let (child, output) = spawn_logged(&mut cmd, name).map_err(|e| Fail(format!("{} couldn't start ({e}).", command[0])))?;
+    watch(child, name, output)
 }
 
 fn has(args: &[String], flag: &str) -> bool {
