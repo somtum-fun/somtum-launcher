@@ -111,10 +111,29 @@ fn detach(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// The command to start a game with. On Linux it runs under a small `sh` that waits for it: steam-run's sandbox
+/// (bwrap --die-with-parent) kills the game when its parent goes, and on Linux that parent is the *thread* that started
+/// it, which here ends a few seconds later (and the launcher itself may be closed while the game runs). The `sh` lives
+/// exactly as long as the game, and passes its exit code on. (A second command after it keeps `sh` from exec-ing it.)
+fn parent_shell(command: &[String]) -> Command {
+    #[cfg(unix)]
+    {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "\"$@\"; status=$?; exit $status", "sh"]).args(command);
+        cmd
+    }
+    #[cfg(not(unix))]
+    {
+        let mut cmd = Command::new(&command[0]);
+        cmd.args(&command[1..]);
+        cmd
+    }
+}
+
 pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str, &str)]) -> R<()> {
     log(&format!("Starting: {} (in {})", command.join(" "), cwd.display()));
-    let mut cmd = Command::new(&command[0]);
-    cmd.args(&command[1..]).current_dir(cwd);
+    let mut cmd = parent_shell(command);
+    cmd.current_dir(cwd);
     for (k, v) in envs {
         cmd.env(k, v);
     }
