@@ -193,9 +193,12 @@ fn launch_failed() -> Fail {
 
 // ── TumThai: installed with its own installer (Velopack), then it updates itself ────────────────
 
-/// Velopack's launch stub (TumThai.exe, TumThai Dev.exe) in its own folder in %LocalAppData%.
+/// Velopack's launch stub in its own folder in %LocalAppData%: named after the package's main exe
+/// (tumthai.exe), or after its title (TumThai.exe, TumThai Dev.exe) in older installs.
 pub fn lazer_stub() -> PathBuf {
-    local_app_data().join(LAZER_PACK_ID).join(format!("{LAZER_NAME}.exe"))
+    let dir = local_app_data().join(LAZER_PACK_ID);
+    let stubs = [dir.join("tumthai.exe"), dir.join(format!("{LAZER_NAME}.exe"))];
+    stubs.iter().find(|p| p.exists()).unwrap_or(&stubs[0]).clone()
 }
 
 /// An older launcher's portable copy of a stream (%LocalAppData%\somtum\lazer, lazer-next).
