@@ -31,7 +31,7 @@ fn reason(e: &ureq::Error) -> String {
     }
 }
 
-/// The list: the saved copy while it's under 30 minutes old, else a fresh one, else the saved one.
+/// The list: the saved copy while it's under CACHE_SECONDS old, else a fresh one, else the saved one.
 pub fn manifest(force: bool) -> Option<Value> {
     let cache = manifest_cache();
     let fresh = fs::metadata(&cache)

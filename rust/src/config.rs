@@ -53,8 +53,9 @@ pub use names::*;
 
 pub const DISCORD: &str = "https://discord.gg/U6Ztb3mRyz";
 pub const WINELLO: &str = "https://github.com/NelloKudo/osu-winello";
-/// How long the saved download list is used before asking for a fresh one.
-pub const CACHE_SECONDS: u64 = 30 * 60;
+/// How long the saved download list is used before asking for a fresh one: short, so a new release shows up
+/// at once (the saved copy still covers a failed download).
+pub const CACHE_SECONDS: u64 = 60;
 
 pub fn dl_host() -> String {
     format!("dl.{SERVER_NAME}")
