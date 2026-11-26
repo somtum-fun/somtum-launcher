@@ -148,6 +148,17 @@ pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str,
     watch(child, name, output)
 }
 
+/// Linux: what the player wants in front of TumThai (Settings, e.g. "gamemoderun mangohud"), split on spaces.
+/// Leading VAR=value words go through `env`, as in Steam's launch options.
+pub fn launch_prefix(settings: &Settings) -> Vec<String> {
+    let words: Vec<String> = settings.str("lazer_launch_prefix").unwrap_or_default().split_whitespace().map(String::from).collect();
+    if words.first().is_some_and(|w| w.contains('=')) {
+        std::iter::once("env".to_string()).chain(words).collect()
+    } else {
+        words
+    }
+}
+
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
@@ -237,7 +248,8 @@ fn lazer_appimage_start(args: &[String], s: &Settings, next: bool) -> R<Option<S
         say(&format!("ICU wasn't found, so {name} may not start.\n{}", icu_help()));
     }
     say(&format!("Starting {name}..."));
-    let mut command = prefix;
+    let mut command = launch_prefix(&Settings::load());
+    command.extend(prefix);
     command.push(appimage.to_string_lossy().into_owned());
     start(&command, &lazer_dir(next), false, &envs)?;
     Ok(Some(format!("{name} started.")))
@@ -485,6 +497,14 @@ pub fn exe_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_prefix_words() {
+        let with = |v: &str| Settings(serde_json::json!({ "lazer_launch_prefix": v }).as_object().cloned().unwrap());
+        assert_eq!(launch_prefix(&with("  gamemoderun   mangohud ")), ["gamemoderun", "mangohud"]);
+        assert_eq!(launch_prefix(&with("MANGOHUD=1 gamemoderun")), ["env", "MANGOHUD=1", "gamemoderun"]);
+        assert!(launch_prefix(&with("")).is_empty());
+    }
     use std::io::Write;
 
     #[test]

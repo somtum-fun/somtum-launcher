@@ -188,6 +188,8 @@ pub enum Field {
     OsuWine,
     WinePath,
     SteamRunPath,
+    /// Linux: words put in front of TumThai, e.g. gamemoderun mangohud.
+    LaunchPrefix,
 }
 
 /// What to do once a piece of work has finished well.
@@ -209,10 +211,8 @@ pub enum Msg {
     Poll,
     Stream(Choice),
     Lazer,
-    Stable,
     ClientStream(Choice),
     Client,
-    Patcher(bool),
     LegacyPick(Choice),
     Legacy,
     LegacyFolder,
@@ -248,7 +248,6 @@ struct Snapshot {
     nixos: bool,
     icu_missing: bool,
     osu_wine: Option<PathBuf>,
-    osu_exe: Option<String>,
     installed: bool,
     legacy_state: Option<LegacyState>,
     /// TumThai (either stream) / osu! (stable or a legacy build) running now.
@@ -272,20 +271,6 @@ fn lazer_running() -> bool {
     return sys::appimage_running(&[lazer_appimage(false), lazer_appimage(true)]);
 }
 
-/// Stable's Relax/Autopilot patcher: Windows keeps the WPF launcher's patcher_mode (off / stable / experimental),
-/// Linux its with_patcher.
-fn with_patcher(s: &Settings) -> bool {
-    if cfg!(windows) {
-        match s.str("patcher_mode").as_deref() {
-            Some("off") => false,
-            Some("stable" | "experimental") => true,
-            _ => s.0.get("with_patcher") != Some(&Value::Bool(false)),
-        }
-    } else {
-        s.0.get("with_patcher") != Some(&Value::Bool(false))
-    }
-}
-
 struct App {
     page: Page,
     auto_lazer: bool,
@@ -303,6 +288,7 @@ struct App {
     osu_wine_input: String,
     wine_path_input: String,
     steam_run_input: String,
+    launch_prefix_input: String,
     advanced: bool,
     ban_flagged: Vec<PathBuf>,
     busy: bool,
@@ -354,6 +340,7 @@ impl App {
             osu_wine_input: s.str("osu_wine").unwrap_or_default(),
             wine_path_input: s.str("legacy_wine_path").unwrap_or_default(),
             steam_run_input: s.str("steam_run_path").unwrap_or_default(),
+            launch_prefix_input: s.str("lazer_launch_prefix").unwrap_or_default(),
             // Open when logging is on, so it's plain that it is.
             advanced: s.flag("logging"),
             ban_flagged: vec![],
@@ -395,7 +382,6 @@ impl App {
             nixos: sys::is_nixos(),
             icu_missing: sys::icu_missing(),
             osu_wine: stable::find_osu_wine(),
-            osu_exe: stable::find_osu_exe(),
             installed: install::is_installed(),
             legacy_state: self.selected_build().map(|b| games::legacy_state(b, &settings)),
             running_lazer: lazer_running(),
@@ -510,32 +496,6 @@ impl App {
                 self.snap.running_lazer = lazer_running();
                 self.snap.running_osu = sys::osu_running() || stable_client::running();
             }
-            Msg::Stable if cfg!(windows) => {
-                if self.snap.osu_exe.is_none() {
-                    self.refresh();
-                    if self.snap.osu_exe.is_none() {
-                        self.set_status("osu! wasn't found. Install it from its own website, or choose your osu!.exe above.", true);
-                        return Task::none();
-                    }
-                }
-                let args: Vec<String> = if with_patcher(&self.snap.settings) { vec![] } else { vec!["--no-patcher".into()] };
-                return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
-            }
-            Msg::Stable => {
-                if self.snap.osu_wine.is_none() || self.snap.osu_exe.is_none() {
-                    self.refresh();
-                    if self.snap.osu_wine.is_none() {
-                        self.set_status("Still not found.", true);
-                    } else if self.snap.osu_exe.is_none() {
-                        self.set_status("osu! wasn't found yet.", true);
-                    } else {
-                        self.set_status("", false);
-                    }
-                    return Task::none();
-                }
-                let args: Vec<String> = if with_patcher(&self.snap.settings) { vec![] } else { vec!["--no-patcher".into()] };
-                return self.run(move || stable::stable(&args).map(|t| (t, After::Nothing)));
-            }
             Msg::ClientStream(choice) => {
                 if self.snap.client_stream != choice.key {
                     let _ = settings::set_str("stable_client_stream", &choice.key);
@@ -551,14 +511,6 @@ impl App {
                     }
                 }
                 return self.run(|| stable_client::stable_client(&[]).map(|t| (t, After::Nothing)));
-            }
-            Msg::Patcher(on) => {
-                if cfg!(windows) {
-                    let _ = settings::set_str("patcher_mode", if on { "stable" } else { "off" });
-                } else {
-                    let _ = settings::change(&[("with_patcher", Some(Value::Bool(on)))]);
-                }
-                self.refresh();
             }
             Msg::LegacyPick(choice) => {
                 self.build = Some(choice);
@@ -699,6 +651,10 @@ impl App {
             Field::SteamRunPath => {
                 self.steam_run_input = value;
                 "steam_run_path"
+            }
+            Field::LaunchPrefix => {
+                self.launch_prefix_input = value;
+                "lazer_launch_prefix"
             }
         };
         let _ = settings::change(&[(key, stored)]);
@@ -857,49 +813,39 @@ impl App {
             return self.windows_stable_page();
         }
         let snap = &self.snap;
-        let mut page = column![
-            heading("Stable"),
-        ];
-        page = self.client_box(page).push(Space::with_height(30)).push(section("YOUR OWN OSU!(STABLE)")).push(Space::with_height(8));
-        page = page.push(subtle(format!(
-            "Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. On Linux it runs through osu-winello, \
-             which installs osu! with a Wine made for it."
-        )))
-        .push(Space::with_height(22));
-        match (&snap.osu_wine, &snap.osu_exe) {
-            (None, _) => {
-                page = page.push(text("osu-winello isn't installed. Install it first:")).push(Space::with_height(10)).push(
-                    container(
-                        text("git clone https://github.com/NelloKudo/osu-winello.git\ncd osu-winello\nchmod +x ./osu-winello.sh\n./osu-winello.sh")
-                            .font(mono())
-                            .size(12),
-                    )
-                    .padding([10, 12])
-                    .style(|_| container::Style {
-                        background: Some(Background::Color(CODE)),
-                        border: Border { radius: 6.0.into(), ..Default::default() },
-                        ..Default::default()
-                    }),
-                );
-                page = page.push(Space::with_height(8)).push(row![
-                    link("osu-winello on GitHub", WINELLO),
-                    text("  ·  then press Check again").color(SUBTLE)
-                ]);
-            }
-            (Some(wine), exe) => {
-                page = page.push(text(format!("osu-winello: {}", wine.display()))).push(Space::with_height(4)).push(small(match exe {
-                    None => "osu! wasn't found: start it once with osu-wine, then come back.".to_string(),
-                    Some(exe) => format!("osu!: {exe}"),
-                }));
+        let mut page = self.client_box(column![heading("Stable")]);
+        // The client plays from the osu! folder osu-winello made: show how to get one only when it's missing.
+        if snap.osu_dir.is_none() {
+            page = page.push(Space::with_height(26));
+            match &snap.osu_wine {
+                None => {
+                    page = page.push(text("osu-winello isn't installed. Install it first:")).push(Space::with_height(10)).push(
+                        container(
+                            text("git clone https://github.com/NelloKudo/osu-winello.git\ncd osu-winello\nchmod +x ./osu-winello.sh\n./osu-winello.sh")
+                                .font(mono())
+                                .size(12),
+                        )
+                        .padding([10, 12])
+                        .style(|_| container::Style {
+                            background: Some(Background::Color(CODE)),
+                            border: Border { radius: 6.0.into(), ..Default::default() },
+                            ..Default::default()
+                        }),
+                    );
+                    page = page.push(Space::with_height(8)).push(row![
+                        link("osu-winello on GitHub", WINELLO),
+                        text("  ·  then press Check again").color(SUBTLE)
+                    ]);
+                }
+                Some(wine) => {
+                    page = page
+                        .push(text(format!("osu-winello: {}", wine.display())))
+                        .push(Space::with_height(4))
+                        .push(small("osu! hasn't been started yet: start it once with osu-wine, then press Check again."));
+                }
             }
         }
-        page = self
-            .patcher_box(page)
-            .push(Space::with_height(10))
-            .push(small("Not tested much under Wine yet: if it fails, tell us on Discord."))
-            .push(Space::with_height(20));
-        let ready = snap.osu_wine.is_some() && snap.osu_exe.is_some();
-        page.push(self.osu_play(if ready { "Play" } else { "Check again" }, Msg::Stable))
+        page
     }
 
     /// Our own stable client: its stream, what's installed, and Play (which downloads it first when needed).
@@ -959,17 +905,6 @@ impl App {
         )
     }
 
-    fn patcher_box<'a>(&self, page: Column<'a, Msg>) -> Column<'a, Msg> {
-        page.push(Space::with_height(18))
-            .push(checkbox("Relax and Autopilot patcher", with_patcher(&self.snap.settings)).on_toggle(Msg::Patcher))
-            .push(
-                container(small(
-                    "Adds its panel in the game (the wand icon) for Relax, Autopilot and the pp counter. May crash osu! on certain builds.",
-                ))
-                .padding(iced::Padding { left: 28.0, ..Default::default() }),
-            )
-    }
-
     /// A Play button for osu! (stable or a legacy build): "Running" and grey while osu! runs.
     fn osu_play<'a>(&self, label: &str, msg: Msg) -> Element<'a, Msg> {
         if self.snap.running_osu {
@@ -980,23 +915,16 @@ impl App {
     }
 
     fn windows_stable_page(&self) -> Column<'_, Msg> {
-        let snap = &self.snap;
-        let mut page = column![
-            heading("Stable"),
-        ];
-        page = self.client_box(page).push(Space::with_height(30)).push(section("YOUR OWN OSU!(STABLE)")).push(Space::with_height(8));
-        page = page.push(column![
-            subtle(format!("Your own osu!(stable), started on {SERVER_NAME} with our anti-cheat. Install osu! from its own website first.")),
-            Space::with_height(22),
-            text(match &snap.osu_exe {
-                Some(exe) => format!("osu!: {exe}"),
-                None => "osu! wasn't found. Install it from its own website, or choose your osu!.exe:".to_string(),
-            }),
-            Space::with_height(8),
-            self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
-        ]);
-        page = self.patcher_box(page).push(Space::with_height(20));
-        page.push(self.osu_play(if snap.osu_exe.is_some() { "Play" } else { "Check again" }, Msg::Stable))
+        let mut page = self.client_box(column![heading("Stable")]);
+        // The client plays from the player's osu! folder: let them point at it only when it wasn't found.
+        if self.snap.osu_dir.is_none() {
+            page = page.push(Space::with_height(26)).push(column![
+                text("Your osu!.exe:"),
+                Space::with_height(8),
+                self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
+            ]);
+        }
+        page
     }
 
     fn legacy_page(&self) -> Column<'_, Msg> {
@@ -1051,7 +979,7 @@ impl App {
     /// A path field, with Choose... when the desktop has a file picker (zenity or kdialog).
     fn entry<'a>(&self, placeholder: &str, value: &str, field: Field) -> Element<'a, Msg> {
         let input = text_input(placeholder, value).on_input(move |v| Msg::Input(field, v)).padding(8).width(Length::Fill);
-        if self.can_choose {
+        if self.can_choose && !matches!(field, Field::LaunchPrefix) {
             row![input, quiet("Choose...", Some(Msg::Choose(field)))].spacing(10).into()
         } else {
             input.into()
@@ -1120,6 +1048,14 @@ impl App {
             .push(self.entry(&steam_placeholder, &self.steam_run_input, Field::SteamRunPath))
             .push(Space::with_height(4))
             .push(small(steam_hint))
+            .push(section(&format!("START {} WITH", LAZER_NAME.to_uppercase())))
+            .push(small(format!(
+                "Programs to put in front of {LAZER_NAME} when it starts, separated by spaces, like Steam's launch options: \
+                 for example gamemoderun (Feral GameMode), mangohud (the FPS overlay), or both. Settings such as \
+                 MANGOHUD_CONFIG=fps_only can go first. Leave it empty to start {LAZER_NAME} as it is."
+            )))
+            .push(Space::with_height(8))
+            .push(self.entry("gamemoderun mangohud", &self.launch_prefix_input, Field::LaunchPrefix))
             .push(section(&format!("ICU (FOR {})", LAZER_NAME.to_uppercase())))
             .push(checkbox("Start without ICU", s.flag("lazer_no_icu")).on_toggle(Msg::NoIcu))
             .push(indented(small(format!(
