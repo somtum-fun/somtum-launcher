@@ -119,7 +119,9 @@ pub fn osu_running() -> bool {
 }
 
 /// Linux: whether TumThai (one of these AppImages) is running: the AppImage runtime gives its processes
-/// APPIMAGE=<the file>.
+/// APPIMAGE=<the file> and APPDIR=<where it's mounted>. Everything the game starts inherits those, a browser or file
+/// manager opened from it too, and those can outlive it: so only a process whose program is inside the AppImage
+/// (under its APPDIR) counts, or "Running" would stay on after the game closed.
 #[cfg(unix)]
 pub fn appimage_running(appimages: &[std::path::PathBuf]) -> bool {
     let wanted: Vec<Vec<u8>> = appimages.iter().map(|p| format!("APPIMAGE={}", p.display()).into_bytes()).collect();
@@ -127,8 +129,28 @@ pub fn appimage_running(appimages: &[std::path::PathBuf]) -> bool {
     entries.flatten().any(|e| {
         let name = e.file_name();
         name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
-            && std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| wanted.iter().any(|w| v == w.as_slice())))
+            && std::fs::read(e.path().join("environ"))
+                .is_ok_and(|env| runs_from_appimage(&env, std::fs::read_link(e.path().join("exe")).ok().as_deref(), &wanted))
     })
+}
+
+/// Whether a process (its environ, and its program when that can be read) is one of the wanted AppImages' own.
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
+#[cfg(unix)]
+fn runs_from_appimage(environ: &[u8], exe: Option<&std::path::Path>, wanted: &[Vec<u8>]) -> bool {
+    let vars: Vec<&[u8]> = environ.split(|b| *b == 0).collect();
+    if !vars.iter().any(|v| wanted.iter().any(|w| *v == w.as_slice())) {
+        return false;
+    }
+    let appdir = vars.iter().find_map(|v| v.strip_prefix(b"APPDIR=")).map(|d| std::path::Path::new(std::ffi::OsStr::from_bytes(d)));
+    match (appdir, exe) {
+        // a program from somewhere else, started by the game (a browser, a file manager): not the game
+        (Some(dir), Some(exe)) if !dir.as_os_str().is_empty() => exe.starts_with(dir),
+        // can't tell: count it, as before
+        _ => true,
+    }
 }
 
 /// Dotted version numbers: whether `version` is newer than `than` ("1.0.10" > "1.0.9").
@@ -298,5 +320,28 @@ mod tests {
         assert_eq!(m["NAME"], "Arch Linux");
         assert_eq!(m["ID"], "arch");
         assert_eq!(m["PRETTY_NAME"], "Arch");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod appimage_tests {
+    use super::runs_from_appimage;
+    use std::path::Path;
+
+    fn env(vars: &[&str]) -> Vec<u8> {
+        vars.join("\0").into_bytes()
+    }
+
+    #[test]
+    fn the_game_counts_and_what_it_opened_does_not() {
+        let wanted = vec![b"APPIMAGE=/home/a/TumThai.AppImage".to_vec()];
+        let e = env(&["HOME=/home/a", "APPIMAGE=/home/a/TumThai.AppImage", "APPDIR=/tmp/.mount_TumThaXYZ"]);
+        assert!(runs_from_appimage(&e, Some(Path::new("/tmp/.mount_TumThaXYZ/usr/bin/tumthai")), &wanted));
+        assert!(!runs_from_appimage(&e, Some(Path::new("/usr/lib/firefox/firefox")), &wanted));
+        // unreadable program, or no APPDIR: counted, as before
+        assert!(runs_from_appimage(&e, None, &wanted));
+        assert!(runs_from_appimage(&env(&["APPIMAGE=/home/a/TumThai.AppImage"]), Some(Path::new("/usr/bin/x")), &wanted));
+        // another AppImage
+        assert!(!runs_from_appimage(&env(&["APPIMAGE=/home/a/Other.AppImage", "APPDIR=/tmp/.mount_O"]), Some(Path::new("/tmp/.mount_O/x")), &wanted));
     }
 }
