@@ -255,6 +255,9 @@ pub fn export_logs() -> R<String> {
     }
     if let Some(dir) = crate::stable_client::find_osu_dir() {
         add(&mut z, &dir.join("CrashReports"), "stable/CrashReports", false);
+        // The folder the stable client plays from: its Logs (runtime/network/performance) even where the osu!.exe
+        // lookup above finds nothing (e.g. an osu-winello folder on NixOS).
+        add(&mut z, &dir.join("Logs"), "stable-client/Logs", true);
     }
     if let Ok(entries) = fs::read_dir(legacy_dir()) {
         let mut builds: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
