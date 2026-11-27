@@ -248,6 +248,14 @@ pub fn export_logs() -> R<String> {
             }
         }
     }
+    // Our stable client: its own folder (pkms-debug.log lands there when Record logs is off) and the crash
+    // reports it keeps in the osu! folder it plays from.
+    for stream in crate::stable_client::STREAMS {
+        add(&mut z, &crate::stable_client::client_dir(stream), &format!("stable-client/{stream}"), false);
+    }
+    if let Some(dir) = crate::stable_client::find_osu_dir() {
+        add(&mut z, &dir.join("CrashReports"), "stable/CrashReports", false);
+    }
     if let Ok(entries) = fs::read_dir(legacy_dir()) {
         let mut builds: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         builds.sort();
