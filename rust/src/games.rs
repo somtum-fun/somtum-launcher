@@ -159,6 +159,18 @@ pub fn launch_prefix(settings: &Settings) -> Vec<String> {
     }
 }
 
+/// The anti-cheat ships next to every legacy build and our stable client. When it's gone, an antivirus took it
+/// (Windows Defender quarantines it as a false positive): starting anyway would only end in "verification timed
+/// out", so say what to do instead. Returns true when it's there.
+pub fn pkms_present(folder: &Path) -> bool {
+    folder.join("pkms.dll").exists()
+}
+
+pub const PKMS_MISSING: &str = "Your antivirus (Windows Security / Defender) removed somtum.fun's anti-cheat (pkms.dll), so you \
+can't log in or submit scores.\n\nRestore it: Windows Security > Virus & threat protection > Protection history > pkms.dll > \
+Actions > Restore (or Allow on device). Then press Play again: the launcher downloads this build again if the file is still \
+missing.";
+
 fn has(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
@@ -427,6 +439,18 @@ pub fn legacy(args: &[String]) -> R<Option<String>> {
         None => {}
     }
 
+    if !pkms_present(&folder) {
+        // Forget the install so the next Play downloads the build again (after the player allowed the file).
+        if let Some(e) = entry {
+            let mut s = Settings::load();
+            if let Some(m) = s.0.get_mut("legacy_installed").and_then(Value::as_object_mut) {
+                m.remove(&e.build);
+            }
+            let _ = s.save();
+        }
+        log(&format!("pkms.dll missing in {}", folder.display()));
+        return fail(PKMS_MISSING);
+    }
     let last = entry.map(|e| e.build.clone()).unwrap_or(name);
     settings::set_str("last_legacy_build", &last)?;
     start_otd_relay();
