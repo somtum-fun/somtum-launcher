@@ -310,6 +310,18 @@ pub fn is_installed_copy() -> bool {
     same(&crate::games::exe_path(), &installed_exe())
 }
 
+/// A plain download started by double-click: not the installed copy, not portable, not the setup (which installs
+/// itself without asking). Then the launcher asks Install / Portable / Not now.
+pub fn should_offer_install() -> bool {
+    let name = crate::games::exe_path().file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    !is_installed_copy() && !is_portable() && !name.contains("setup")
+}
+
+/// Turns this copy portable: the "portable" marker next to the exe (config::is_portable) moves its data to "data\".
+pub fn make_portable() -> std::io::Result<()> {
+    fs::write(crate::config::exe_dir().join("portable"), b"This launcher keeps its data in the data folder next to it.\r\n")
+}
+
 /// Whether this run should install itself: the setup download ("setup" in its name), or --install.
 pub fn should_install(args: &[String]) -> bool {
     let name = crate::games::exe_path().file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();

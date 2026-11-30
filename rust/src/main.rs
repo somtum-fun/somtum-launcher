@@ -264,6 +264,39 @@ fn windows_start(args: &[String]) -> bool {
         }
         return true;
     }
+    // Started from a plain download (not the installed copy, not portable, not the setup): ask, like GPU-Z does.
+    if args.is_empty() && windows::should_offer_install() {
+        let choice = rfd::MessageDialog::new()
+            .set_title(APP_NAME)
+            .set_level(rfd::MessageLevel::Info)
+            .set_description(format!(
+                "Install {APP_NAME} on this PC?\n\n\
+                 Install: copies it to your user folder with a Start menu and desktop shortcut, and keeps it updated.\n\n\
+                 Portable: runs from this file and keeps everything in a \"data\" folder next to it (good for a USB stick).\n\n\
+                 Not now: just runs it this time and asks again next time."
+            ))
+            .set_buttons(rfd::MessageButtons::YesNoCancelCustom("Install".into(), "Portable".into(), "Not now".into()))
+            .show();
+        let picked = |label: &str, fallback: rfd::MessageDialogResult| match &choice {
+            rfd::MessageDialogResult::Custom(c) => c == label,
+            other => *other == fallback,
+        };
+        if picked("Install", rfd::MessageDialogResult::Yes) {
+            logs::log_start();
+            match windows::install() {
+                Ok(_) => {
+                    let _ = games::spawn_detached(std::process::Command::new(windows::installed_exe()).current_dir(windows::install_folder()));
+                }
+                Err(e) => tell(&format!("{APP_NAME} couldn't be installed: {e}"), true),
+            }
+            return true;
+        }
+        if picked("Portable", rfd::MessageDialogResult::No) {
+            if let Err(e) = windows::make_portable() {
+                tell(&format!("{APP_NAME} can't run portable from this folder ({e}). Move it to a folder you can write to, or install it."), true);
+            }
+        }
+    }
     if windows::should_install(args) {
         logs::log_start();
         match windows::install() {
