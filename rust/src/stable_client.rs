@@ -81,6 +81,25 @@ fn set_installed(stream: &str, url: &str) -> std::io::Result<()> {
     s.save()
 }
 
+/// Removes the stream's installed build: its own folder and the launcher's note of it. The player's osu! folder
+/// (songs, skins, settings, scores) is never touched: the client only reads it.
+pub fn uninstall(stream: &str) -> R<String> {
+    if running() {
+        return fail("Close Somtum.Client first, then press Uninstall again.");
+    }
+    let dir = client_dir(stream);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    let mut s = Settings::load();
+    if let Some(m) = s.0.get_mut(INSTALLED_KEY).and_then(Value::as_object_mut) {
+        m.remove(stream);
+    }
+    let _ = s.save();
+    crate::logs::log(&format!("Somtum.Client {stream} uninstalled ({})", dir.display()));
+    Ok(format!("Somtum.Client ({stream}) uninstalled. Your osu! folder, songs and skins are untouched."))
+}
+
 /// The player's osu! folder: where their osu!.exe is (Windows), or osu-winello's (Linux).
 #[allow(clippy::needless_return)]
 pub fn find_osu_dir() -> Option<PathBuf> {

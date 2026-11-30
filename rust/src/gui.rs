@@ -227,6 +227,9 @@ pub enum Msg {
     ExportLogs,
     CheckBan,
     ClearBan,
+    /// Somtum.Client: the first press asks, the second (UninstallClient(true)) removes it; false cancels.
+    UninstallClient(bool),
+    UninstallAsk,
     OpenFolder(PathBuf),
     CheckUpdates,
     Install,
@@ -297,6 +300,7 @@ struct App {
     advanced: bool,
     ban_flagged: Vec<PathBuf>,
     busy: bool,
+    confirm_uninstall: bool,
     status: String,
     status_error: bool,
     progress: Option<(String, Option<f32>, String)>,
@@ -350,6 +354,7 @@ impl App {
             advanced: s.flag("logging"),
             ban_flagged: vec![],
             busy: false,
+            confirm_uninstall: false,
             status: "Checking for updates...".into(),
             status_error: false,
             progress: None,
@@ -559,6 +564,14 @@ impl App {
             }
             Msg::ExportLogs => return self.run(|| logs::export_logs().map(|t| (Some(t), After::Nothing))),
             Msg::CheckBan => return self.run(|| Ok((None, After::BanFound(stable::find_ban_flags())))),
+            Msg::UninstallAsk => self.confirm_uninstall = true,
+            Msg::UninstallClient(go) => {
+                self.confirm_uninstall = false;
+                if go {
+                    let stream = self.snap.client_stream.clone();
+                    return self.run(move || stable_client::uninstall(&stream).map(|t| (Some(t), After::Nothing)));
+                }
+            }
             Msg::ClearBan => {
                 let paths = self.ban_flagged.clone();
                 return self.run(move || {
@@ -929,12 +942,25 @@ impl App {
         }
         let folder = Some(stable_client::client_dir(&snap.client_stream)).filter(|f| f.is_dir()).unwrap_or_else(root);
         page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
-            row![
-                self.osu_play(label, Msg::Client),
-                quiet("Open folder", Some(Msg::OpenFolder(folder)))
-            ]
-            .spacing(12)
-            .align_y(iced::Alignment::Center),
+            {
+                let installed = stable_client::client_dir(&snap.client_stream).join(stable_client::EXE).exists();
+                let idle = !self.busy && !snap.running_osu;
+                let mut r = row![
+                    self.osu_play(label, Msg::Client),
+                    quiet("Open folder", Some(Msg::OpenFolder(folder)))
+                ]
+                .spacing(12)
+                .align_y(iced::Alignment::Center);
+                if installed && self.confirm_uninstall {
+                    r = r
+                        .push(small("Remove Somtum.Client? Your osu! folder stays."))
+                        .push(quiet("Yes, uninstall", idle.then_some(Msg::UninstallClient(true))))
+                        .push(quiet("Cancel", Some(Msg::UninstallClient(false))));
+                } else if installed {
+                    r = r.push(quiet("Uninstall", idle.then_some(Msg::UninstallAsk)));
+                }
+                r
+            },
         )
     }
 
