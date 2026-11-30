@@ -461,3 +461,33 @@ pub fn choose_file(title: &str, filter: Option<(&str, &str)>) -> Option<String> 
     }
     dialog.pick_file().map(|p| p.to_string_lossy().into_owned())
 }
+
+/// Which .NET Framework runtimes Windows has: (2.0/3.5 for the 2008-2015 legacy builds, 4.x for our stable client).
+/// Windows 10/11 ship 4.8 but leave 3.5 switched off (an optional feature), so 3.5 is the one usually missing.
+pub fn net_framework() -> (bool, bool) {
+    let installed = |sub: &str| {
+        winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey(format!(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\{sub}"))
+            .ok()
+            .and_then(|k| k.get_value::<u32, _>("Install").ok())
+            == Some(1)
+    };
+    (installed("v3.5") || installed("v2.0.50727"), installed(r"v4\Full") || installed(r"v4\Client"))
+}
+
+/// Turns on Windows' .NET Framework 3.5 feature (Windows asks for admin rights; DISM shows its progress in its own
+/// window and downloads the files from Windows Update).
+pub fn install_net35() -> std::io::Result<()> {
+    Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Start-Process -Verb RunAs -FilePath dism.exe -ArgumentList '/online','/enable-feature','/featurename:NetFx3','/all'",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+}

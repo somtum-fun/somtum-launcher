@@ -202,6 +202,9 @@ pub fn stable_client(args: &[String]) -> R<Option<String>> {
         None => {}
     }
 
+    if !crate::games::net_framework().1 {
+        return fail(crate::games::NET4_MISSING);
+    }
     if !crate::games::pkms_present(&folder) {
         // Forget the install so the next Play downloads it again (after the player allowed the file).
         let mut s = Settings::load();

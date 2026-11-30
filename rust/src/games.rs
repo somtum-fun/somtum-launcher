@@ -166,6 +166,22 @@ pub fn pkms_present(folder: &Path) -> bool {
     folder.join("pkms.dll").exists()
 }
 
+/// Which .NET Framework runtimes are there: (2.0/3.5 for the legacy builds, 4.x for our stable client). Only Windows
+/// can be missing them: under Wine the prefix brings its own.
+pub fn net_framework() -> (bool, bool) {
+    #[cfg(windows)]
+    return crate::windows::net_framework();
+    #[cfg(not(windows))]
+    return (true, true);
+}
+
+pub const NET35_MISSING: &str = "The 2008-2015 builds need .NET Framework 3.5. It's part of Windows, just switched off: turn \
+it on with \"Install .NET 3.5\" on the Legacy page (Windows asks for admin rights, then downloads it), or in Windows Features \
+(Control Panel > Programs > Turn Windows features on or off > .NET Framework 3.5). Then press Play again.";
+
+pub const NET4_MISSING: &str = "Our stable client needs .NET Framework 4. Install .NET Framework 4.8 from Microsoft \
+(https://dotnet.microsoft.com/download/dotnet-framework/net48), then press Play again.";
+
 pub const PKMS_MISSING: &str = "Your antivirus (Windows Security / Defender) removed somtum.fun's anti-cheat (pkms.dll), so you \
 can't log in or submit scores.\n\nRestore it: Windows Security > Virus & threat protection > Protection history > pkms.dll > \
 Actions > Restore (or Allow on device). Then press Play again: the launcher downloads this build again if the file is still \
@@ -439,6 +455,9 @@ pub fn legacy(args: &[String]) -> R<Option<String>> {
         None => {}
     }
 
+    if !net_framework().0 {
+        return fail(NET35_MISSING);
+    }
     if !pkms_present(&folder) {
         // Forget the install so the next Play downloads the build again (after the player allowed the file).
         if let Some(e) = entry {

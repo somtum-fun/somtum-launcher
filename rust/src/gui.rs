@@ -233,6 +233,8 @@ pub enum Msg {
     UpdateLauncher,
     Cancel,
     Link(String),
+    /// Windows: turn on the .NET Framework 3.5 feature the legacy builds need.
+    InstallNet35,
     Done(Result<(Option<String>, After), String>),
 }
 
@@ -261,6 +263,9 @@ struct Snapshot {
     /// Windows: the stream's installed TumThai and its version; whether the other stream is installed instead.
     win_lazer: Option<(PathBuf, String)>,
     win_other_stream: bool,
+    /// .NET Framework 2.0/3.5 (legacy builds) and 4.x (our stable client): only Windows can be missing them.
+    net35: bool,
+    net4: bool,
 }
 
 #[allow(clippy::needless_return)]
@@ -394,6 +399,8 @@ impl App {
             win_other_stream: crate::windows::lazer_other_stream(next),
             #[cfg(not(windows))]
             win_other_stream: false,
+            net35: games::net_framework().0,
+            net4: games::net_framework().1,
             settings,
         };
     }
@@ -587,6 +594,17 @@ impl App {
                 self.set_status("Cancelling...", false);
             }
             Msg::Link(url) => open_link(&url),
+            Msg::InstallNet35 => {
+                #[cfg(windows)]
+                match crate::windows::install_net35() {
+                    Ok(()) => self.set_status(
+                        "Windows is turning on .NET Framework 3.5 (allow the admin prompt; it can take a few minutes). \
+                         When its window says it's done, press Check again.",
+                        false,
+                    ),
+                    Err(e) => self.set_status(format!("Couldn't start the .NET 3.5 install: {e}"), true),
+                }
+            }
             Msg::Done(result) => {
                 self.busy = false;
                 self.progress = None;
@@ -894,6 +912,21 @@ impl App {
         if let Some(dir) = &snap.osu_dir {
             page = page.push(Space::with_height(8)).push(small(format!("osu! folder: {}", dir.display())));
         }
+        if !snap.net4 {
+            return page
+                .push(Space::with_height(8))
+                .push(text("Our stable client needs .NET Framework 4. Install .NET Framework 4.8 from Microsoft, then press Check again."))
+                .push(Space::with_height(18))
+                .push(
+                    row![
+                        play(label, None),
+                        link("Get .NET Framework 4.8", "https://dotnet.microsoft.com/download/dotnet-framework/net48"),
+                        quiet("Check again", Some(Msg::CheckUpdates))
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+                );
+        }
         let folder = Some(stable_client::client_dir(&snap.client_stream)).filter(|f| f.is_dir()).unwrap_or_else(root);
         page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
             row![
@@ -965,6 +998,24 @@ impl App {
         };
         if let Some(b) = self.selected_build().filter(|b| !b.note.is_empty()) {
             page = page.push(Space::with_height(10)).push(subtle(b.note.clone()));
+        }
+        if !self.snap.net35 {
+            return page
+                .push(Space::with_height(8))
+                .push(text(
+                    "These builds need .NET Framework 3.5. It's part of Windows, just switched off: turn it on below \
+                     (Windows asks for admin rights, then downloads it), then press Check again.",
+                ))
+                .push(Space::with_height(18))
+                .push(
+                    row![
+                        play(label, None),
+                        quiet("Install .NET 3.5", (!self.busy).then_some(Msg::InstallNet35)),
+                        quiet("Check again", Some(Msg::CheckUpdates))
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+                );
         }
         page.push(Space::with_height(8)).push(text(state)).push(Space::with_height(18)).push(
             row![
