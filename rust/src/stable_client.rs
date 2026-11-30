@@ -100,6 +100,28 @@ pub fn uninstall(stream: &str) -> R<String> {
     Ok(format!("The stable client ({stream}) is uninstalled. Your osu! folder, songs and skins are untouched."))
 }
 
+/// osu!'s own native files (sound, graphics, video) that the client needs beside its exe. The client's zip doesn't
+/// carry them (they're ppy's); the client refuses to start without the first four and opens its own setup instead.
+const NATIVES: [&str; 10] = [
+    "bass.dll", "libEGL.dll", "libGLESv2.dll", "d3dcompiler_47.dll", "bass_fx.dll",
+    "avcodec-51.dll", "avformat-52.dll", "avutil-49.dll", "pthreadGC2.dll", "Microsoft.Ink.dll",
+];
+
+/// Copies the natives the client folder is missing from the player's osu! folder. Returns the critical ones
+/// (bass, libEGL, libGLESv2, d3dcompiler_47) that are still missing afterwards.
+fn copy_natives(osu_dir: &Path, folder: &Path) -> Vec<&'static str> {
+    for name in NATIVES {
+        let dst = folder.join(name);
+        let src = osu_dir.join(name);
+        if !dst.exists() && src.is_file() {
+            if let Err(e) = fs::copy(&src, &dst) {
+                crate::logs::log(&format!("couldn't copy {name} from {}: {e}", osu_dir.display()));
+            }
+        }
+    }
+    NATIVES[..4].iter().copied().filter(|n| !folder.join(n).exists()).collect()
+}
+
 /// The player's osu! folder: where their osu!.exe is (Windows), or osu-winello's (Linux).
 #[allow(clippy::needless_return)]
 pub fn find_osu_dir() -> Option<PathBuf> {
@@ -233,6 +255,14 @@ pub fn stable_client(args: &[String]) -> R<Option<String>> {
         let _ = s.save();
         crate::logs::log(&format!("pkms.dll missing in {}", folder.display()));
         return fail(crate::games::PKMS_MISSING);
+    }
+    let missing = copy_natives(&osu_dir, &folder);
+    if !missing.is_empty() {
+        return fail(format!(
+            "Your osu! folder ({}) is missing {}. Start osu! from its own launcher once so it downloads them, then try again.",
+            osu_dir.display(),
+            missing.join(", ")
+        ));
     }
     let osu_path = game_path(&osu_dir);
     write_config(&folder, &osu_path)?;

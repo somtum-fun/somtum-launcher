@@ -3407,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "somtum"
-version = "2.3.11"
+version = "2.3.12"
 dependencies = [
  "chrono",
  "embed-resource",
