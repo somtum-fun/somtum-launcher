@@ -953,7 +953,7 @@ impl App {
                 .align_y(iced::Alignment::Center);
                 if installed && self.confirm_uninstall {
                     r = r
-                        .push(small("Remove Somtum.Client? Your osu! folder stays."))
+                        .push(small("Remove the stable client? Your osu! folder stays."))
                         .push(quiet("Yes, uninstall", idle.then_some(Msg::UninstallClient(true))))
                         .push(quiet("Cancel", Some(Msg::UninstallClient(false))));
                 } else if installed {

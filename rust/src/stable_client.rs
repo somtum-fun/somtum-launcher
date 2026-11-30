@@ -85,7 +85,7 @@ fn set_installed(stream: &str, url: &str) -> std::io::Result<()> {
 /// (songs, skins, settings, scores) is never touched: the client only reads it.
 pub fn uninstall(stream: &str) -> R<String> {
     if running() {
-        return fail("Close Somtum.Client first, then press Uninstall again.");
+        return fail("Close the stable client first, then press Uninstall again.");
     }
     let dir = client_dir(stream);
     if dir.exists() {
@@ -97,7 +97,7 @@ pub fn uninstall(stream: &str) -> R<String> {
     }
     let _ = s.save();
     crate::logs::log(&format!("Somtum.Client {stream} uninstalled ({})", dir.display()));
-    Ok(format!("Somtum.Client ({stream}) uninstalled. Your osu! folder, songs and skins are untouched."))
+    Ok(format!("The stable client ({stream}) is uninstalled. Your osu! folder, songs and skins are untouched."))
 }
 
 /// The player's osu! folder: where their osu!.exe is (Windows), or osu-winello's (Linux).
