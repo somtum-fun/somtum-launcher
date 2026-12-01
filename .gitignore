@@ -1,4 +1,3 @@
-bin/
-obj/
-*.user
-__pycache__/
+rust/target/
+result
+.direnv/

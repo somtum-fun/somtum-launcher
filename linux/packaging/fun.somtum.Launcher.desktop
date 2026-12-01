@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Somtum Launcher
+GenericName=osu! client launcher
+Comment=Play on somtum.fun: TumThai, osu!(stable) and the 2008-2015 clients
+Exec=somtum
+Icon=somtum-launcher
+Terminal=false
+Categories=Game;
+Keywords=osu;somtum;tumthai;rhythm;
+StartupNotify=true
+StartupWMClass=fun.somtum.Launcher

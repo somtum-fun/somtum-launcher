@@ -1,0 +1,68 @@
+# Maintainer: Phapoom Saksri <hello@mindhas403.dev>
+pkgname=somtum-launcher-bin
+_pkgname=somtum-launcher
+pkgver=2.3.13
+pkgrel=1
+pkgdesc="Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/somtum-fun/somtum-launcher"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2')
+optdepends=(
+    'osu-winello: play osu!(stable) via the community Wine for osu!'
+    'zenity: menu outside a terminal when the window cannot open'
+    'steam-run: run the games with bundled libraries on non-standard systems'
+    'xdg-utils: open URLs from in-game links'
+)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+# The owner's OpenPGP key will go here once it exists.
+validpgpkeys=()
+_rel="https://github.com/somtum-fun/$_pkgname/releases/download/v$pkgver"
+source_x86_64=(
+    "$pkgname-$pkgver-x86_64::$_rel/somtum-x86_64"
+)
+source_aarch64=(
+    "$pkgname-$pkgver-aarch64::$_rel/somtum-aarch64"
+)
+# Shared files (desktop entries, metainfo, icons, license). Pinned to the same release tag.
+source=(
+    "$pkgname-$pkgver-desktop::$_rel/fun.somtum.Launcher.desktop"
+    "$pkgname-$pkgver-tumthai-desktop::$_rel/fun.somtum.TumThai.desktop"
+    "$pkgname-$pkgver-metainfo::$_rel/fun.somtum.Launcher.metainfo.xml"
+    "$pkgname-$pkgver-icon-48::$_rel/somtum-launcher-48.png"
+    "$pkgname-$pkgver-icon-128::$_rel/somtum-launcher-128.png"
+    "$pkgname-$pkgver-icon-256::$_rel/somtum-launcher-256.png"
+    "$pkgname-$pkgver-tumthai-icon-48::$_rel/tumthai-48.png"
+    "$pkgname-$pkgver-tumthai-icon-128::$_rel/tumthai-128.png"
+    "$pkgname-$pkgver-tumthai-icon-256::$_rel/tumthai-256.png"
+    "$pkgname-$pkgver-LICENSE::$_rel/LICENSE"
+)
+# sha256sums filled by `updpkgsums` before publishing. SKIP keeps this file runnable in a lint/CI
+# container that does not have the release assets to hand.
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+sha256sums=(
+    'SKIP' 'SKIP' 'SKIP'
+    'SKIP' 'SKIP' 'SKIP'
+    'SKIP' 'SKIP' 'SKIP'
+    'SKIP'
+)
+
+package() {
+    install -Dm755 "$srcdir/$pkgname-$pkgver-$CARCH" "$pkgdir/usr/bin/somtum"
+    install -Dm644 "$srcdir/$pkgname-$pkgver-desktop" \
+        "$pkgdir/usr/share/applications/fun.somtum.Launcher.desktop"
+    install -Dm644 "$srcdir/$pkgname-$pkgver-tumthai-desktop" \
+        "$pkgdir/usr/share/applications/fun.somtum.TumThai.desktop"
+    install -Dm644 "$srcdir/$pkgname-$pkgver-metainfo" \
+        "$pkgdir/usr/share/metainfo/fun.somtum.Launcher.metainfo.xml"
+    for size in 48 128 256; do
+        install -Dm644 "$srcdir/$pkgname-$pkgver-icon-$size" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/somtum-launcher.png"
+        install -Dm644 "$srcdir/$pkgname-$pkgver-tumthai-icon-$size" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/tumthai.png"
+    done
+    install -Dm644 "$srcdir/$pkgname-$pkgver-LICENSE" \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

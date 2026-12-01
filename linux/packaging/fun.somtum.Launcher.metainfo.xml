@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>fun.somtum.Launcher</id>
+  <name>Somtum Launcher</name>
+  <summary>Plays somtum.fun's clients</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="fun.somtum">
+    <name>somtum.fun</name>
+  </developer>
+  <launchable type="desktop-id">fun.somtum.Launcher.desktop</launchable>
+
+  <description>
+    <p>
+      Somtum Launcher downloads, updates and starts the clients somtum.fun plays with: TumThai (lazer),
+      osu!(stable) with Somtum's anti-cheat, Somtum's own stable client, and the 2008-2015 legacy builds.
+    </p>
+    <p>
+      On Linux it can play osu!(stable) through osu-winello or Somtum's own Wine (a pinned
+      WineBuilder release, set up on its own). Everything downloaded lives under
+      <code>~/.local/share/somtum</code>; nothing starts with the computer.
+    </p>
+    <p>
+      somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of
+      ppy Pty Ltd.
+    </p>
+  </description>
+
+  <categories>
+    <category>Game</category>
+  </categories>
+
+  <keywords>
+    <keyword>osu</keyword>
+    <keyword>somtum</keyword>
+    <keyword>tumthai</keyword>
+    <keyword>rhythm</keyword>
+  </keywords>
+
+  <url type="homepage">https://somtum.fun/</url>
+  <url type="bugtracker">https://github.com/somtum-fun/somtum-launcher/issues</url>
+
+  <content_rating type="oars-1.1" />
+
+  <provides>
+    <binary>somtum</binary>
+  </provides>
+
+  <releases>
+    <release version="2.3.13" date="2026-11-28">
+      <description>
+        <p>Install or portable on first start on Windows; menu polish.</p>
+      </description>
+    </release>
+    <release version="2.3.12" date="2026-11-27">
+      <description>
+        <p>Stable client gets osu!'s native files from the right place.</p>
+      </description>
+    </release>
+    <release version="2.3.11" date="2026-11-26">
+      <description>
+        <p>Clearer uninstall wording.</p>
+      </description>
+    </release>
+    <release version="2.3.10" date="2026-11-26">
+      <description>
+        <p>Uninstall for the stable client.</p>
+      </description>
+    </release>
+    <release version="2.3.9" date="2026-11-25">
+      <description>
+        <p>Says when .NET Framework is missing on Windows.</p>
+      </description>
+    </release>
+    <release version="2.3.8" date="2026-11-25">
+      <description>
+        <p>Says so when the anti-cheat file was removed.</p>
+      </description>
+    </release>
+    <release version="2.3.7" date="2026-11-24">
+      <description>
+        <p>Export logs includes the stable client's game logs.</p>
+      </description>
+    </release>
+    <release version="2.3.6" date="2026-11-23">
+      <description>
+        <p>Export logs includes the stable client's logs.</p>
+      </description>
+    </release>
+  </releases>
+</component>

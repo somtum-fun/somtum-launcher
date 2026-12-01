@@ -1,0 +1,21 @@
+pkgbase = somtum-launcher
+	pkgdesc = Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)
+	pkgver = 2.3.13
+	pkgrel = 1
+	url = https://github.com/somtum-fun/somtum-launcher
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = rust
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	depends = fontconfig
+	depends = freetype2
+	optdepends = osu-winello: play osu!(stable) via the community Wine for osu!
+	optdepends = zenity: menu outside a terminal when the window cannot open
+	optdepends = steam-run: run the games with bundled libraries on non-standard systems
+	optdepends = xdg-utils: open URLs from in-game links
+	provides = somtum
+
+pkgname = somtum-launcher
