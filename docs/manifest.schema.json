@@ -79,6 +79,18 @@
         "cuttingedge": { "$ref": "#/$defs/stableClientBuild" }
       }
     },
+    "wine": {
+      "type": "object",
+      "description": "Somtum's Wine: NelloKudo/WineBuilder's wow64 wine-osu, downloaded straight from their GitHub release, pinned by sha256. Used when the player picks 'Somtum's Wine' in Settings → Run osu! with (or when osu-winello is not usable and the setting is Automatic). Optional: a launcher without it falls back to a hard-coded default or asks the player to pick osu-winello.",
+      "allOf": [{ "$ref": "#/$defs/versionedFile" }],
+      "properties": {
+        "linux_x86_64": {
+          "$ref": "#/$defs/file",
+          "description": "Per-architecture override: when present, used in place of the top-level url/size/sha256 on x86_64. Keeps the top-level set for launchers without per-arch support."
+        },
+        "linux_aarch64": { "$ref": "#/$defs/file" }
+      }
+    },
     "legacy": {
       "type": "array",
       "description": "Newest first.",

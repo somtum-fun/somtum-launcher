@@ -21,6 +21,8 @@ mod settings;
 mod stable;
 mod stable_client;
 mod sys;
+#[cfg(unix)]
+mod wine;
 #[cfg(windows)]
 mod windows;
 
@@ -50,6 +52,10 @@ const HELP: &str = "\
   somtum update               updates this launcher
   somtum install              puts somtum in ~/.local/bin and adds it (and TumThai) to your app menu
   somtum set                  the settings below
+  somtum wine [install|status]
+                              Somtum's Wine: download it + install osu! into it (install), or print
+                              which Wine environment would be used now and why (status)
+  somtum wine share-songs     symlink osu-winello's Songs and Skins into Somtum's Wine prefix (nothing is deleted)
   somtum --version
 
 Any of lazer, stable, stable-client and legacy also take:
@@ -68,6 +74,8 @@ And, kept in the settings:
                                            output (Wine/osu-wine, TumThai, the stable client, the legacy
                                            builds), TumThai's installer and the anti-cheat; it can cost a
                                            little performance. Crashes right at start are reported either way
+  somtum set wine-env auto|winello|somtum  Run osu! with: Automatic (osu-winello when usable; else Somtum's Wine),
+                                           osu-winello only, or Somtum's own Wine (downloaded on first use)
 
   somtum export-logs                       every log in one zip on your Desktop, ready to send with a report
   somtum ban-flag [--remove]               finds (or removes) the flag a server's ban leaves in osu!.db, which
@@ -84,6 +92,7 @@ fn set_help() -> String {
         "somtum set steam-run auto|always|never   steam-run for the games (NixOS)\n\
          somtum set no-icu on|off                 start {LAZER_NAME} without ICU\n\
          somtum set logging on|off                everything started writes a log (games' output, installer), for a crash report\n\
+         somtum set wine-env auto|winello|somtum  Run osu! with: Automatic / osu-winello / Somtum's Wine (Linux)\n\
          somtum set                               what they are now"
     )
 }
@@ -113,6 +122,12 @@ fn show_settings() {
         format!(" (ICU {})", if sys::icu_missing() { "not found" } else { "found" })
     };
     say(&format!("no-icu:    {}{icu}", on_off(s.flag("lazer_no_icu"))));
+    #[cfg(unix)]
+    {
+        let chosen = wine::WineEnv::from_setting(s.str("wine_env").as_deref());
+        let active = wine::active_env(&s);
+        say(&format!("wine-env:  {} (active: {})", chosen.setting(), active.label()));
+    }
     if sys::is_nixos() {
         say("\nThis is NixOS.");
     }
@@ -137,6 +152,13 @@ fn set_setting(args: &[String]) -> R<Option<String>> {
                 say(&format!("{}\n", sys::STEAM_RUN_HELP));
             }
         }
+        #[cfg(unix)]
+        "wine-env" => {
+            if !wine::WINE_ENV_CHOICES.contains(&value.as_str()) {
+                return fail(format!("wine-env: auto, winello or somtum.\n\n{}", set_help()));
+            }
+            wine::set_wine_env(&value)?;
+        }
         "logging" | "no-icu" => {
             if value != "on" && value != "off" {
                 return fail(format!("{key}: on or off.\n\n{}", set_help()));
@@ -153,6 +175,33 @@ fn set_setting(args: &[String]) -> R<Option<String>> {
     }
     show_settings();
     Ok(None)
+}
+
+#[cfg(unix)]
+fn wine_command(args: &[String]) -> R<Option<String>> {
+    match args.first().map(String::as_str) {
+        None | Some("status") => {
+            let s = Settings::load();
+            let chosen = wine::WineEnv::from_setting(s.str("wine_env").as_deref());
+            let active = wine::active_env(&s);
+            say(&format!("Run osu! with: {} (set: {})", active.label(), chosen.setting()));
+            let say_state = |label: &str, st: wine::EnvState| match st {
+                wine::EnvState::Usable => say(&format!("  {label}: usable")),
+                other => say(&format!("  {label}: {}", other.reason().unwrap_or("not usable"))),
+            };
+            say_state("osu-winello", wine::winello_state());
+            say_state("Somtum's Wine", wine::somtum_wine_state());
+            Ok(None)
+        }
+        Some("install") => {
+            let data = net::manifest(true);
+            wine::install_somtum_wine(data.as_ref())?;
+            wine::install_osu(data.as_ref())?;
+            Ok(Some("Somtum's Wine is ready.".into()))
+        }
+        Some("share-songs") => wine::share_songs_skins().map(Some),
+        Some(other) => fail(format!("Unknown wine subcommand \"{other}\". Try: install, status, share-songs")),
+    }
 }
 
 fn menu() -> R<Option<String>> {
@@ -234,6 +283,8 @@ fn run(command: &str, args: &[String]) -> R<Option<String>> {
         }),
         "ban-flag" => banflag::ban_flag(args),
         "menu" => menu(),
+        #[cfg(unix)]
+        "wine" => wine_command(args),
         _ => fail(format!("Unknown command \"{command}\". Try: {DATA_NAME} --help")),
     }
 }

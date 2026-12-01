@@ -76,10 +76,6 @@ fn normalize(path: &Path) -> PathBuf {
 
 pub fn stable(args: &[String]) -> R<Option<String>> {
     start_otd_relay();
-    let wine = osu_wine()?;
-    let Some(osu_exe) = find_osu_exe() else {
-        return fail("osu-winello's osu! folder wasn't found. Start osu! once with osu-wine, then try again.");
-    };
     let s = Settings::load();
     let with_patcher = !args.iter().any(|a| a == "--no-patcher");
     let prefix = steam_run_prefix(args, false)?;
@@ -87,6 +83,38 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     if osu_running() {
         return fail("osu! is already running. Close it, then try again.");
     }
+
+    // Pick the Wine environment per Settings → "Run osu! with".
+    let env = crate::wine::active_env(&s);
+    let (wine, osu_exe, wine_env_vars) = match env {
+        crate::wine::WineEnv::Somtum => {
+            let state = crate::wine::somtum_wine_state();
+            if !state.usable() {
+                return fail(format!(
+                    "Somtum's Wine isn't ready: {}\nRun: {DATA_NAME} wine install",
+                    state.reason().unwrap_or("not installed")
+                ));
+            }
+            let wine = crate::wine::somtum_wine_binary()
+                .ok_or_else(|| Fail("Somtum's Wine binary disappeared.".into()))?;
+            let osu_exe = crate::wine::somtum_osu_exe()
+                .ok_or_else(|| Fail("Somtum's Wine has no osu!.exe path recorded.".into()))?;
+            let env_vars = vec![
+                ("WINEPREFIX".to_string(), crate::wine::wine_prefix_dir().to_string_lossy().into_owned()),
+                ("WINEARCH".to_string(), "win64".to_string()),
+                ("WINEDEBUG".to_string(), "-all".to_string()),
+            ];
+            (wine, osu_exe, env_vars)
+        }
+        _ => {
+            // Automatic (winello usable) or explicit Winello.
+            let wine = osu_wine()?;
+            let Some(osu_exe) = find_osu_exe() else {
+                return fail("osu-winello's osu! folder wasn't found. Start osu! once with osu-wine, then try again.");
+            };
+            (wine, osu_exe, vec![])
+        }
+    };
 
     // The Somtum Patcher has pkms and its injector inside; it unpacks them next to itself when it starts.
     let data = manifest(false);
@@ -113,20 +141,26 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     // --launch-and-inject mode starts osu! and loads everything in-process instead (as the Windows
     // launcher does under Wine).
     let mut command = prefix;
-    command.extend([
-        wine.to_string_lossy().into_owned(),
-        "--wine".into(),
-        winepath(&patcher_exe),
-        format!("--launch-and-inject={osu_exe}"),
-    ]);
+    command.push(wine.to_string_lossy().into_owned());
+    // osu-winello's osu-wine takes a `--wine` flag to run a non-osu binary in its prefix. Somtum's
+    // Wine is called directly: WINEPREFIX comes via env vars below.
+    let is_winello = wine_env_vars.is_empty();
+    if is_winello {
+        command.push("--wine".into());
+    }
+    command.push(winepath(&patcher_exe));
+    command.push(format!("--launch-and-inject={osu_exe}"));
     if with_patcher {
         command.push("--with-patcher".into());
     }
     let recording = if Settings::load().flag("logging") { " (recording logs)" } else { "" };
-    log(&format!("Starting stable: {}{recording}", command.join(" ")));
+    log(&format!("Starting stable with {}: {}{recording}", env.label(), command.join(" ")));
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).current_dir(stable_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     game_env(&mut cmd);
+    for (k, v) in &wine_env_vars {
+        cmd.env(k, v);
+    }
     // Record logs: osu-wine's (Wine's) output, with the patcher's.
     if let Some((_, file)) = crate::logs::output_file("stable-osu-wine", &cmd) {
         if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
