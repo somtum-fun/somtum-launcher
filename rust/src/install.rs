@@ -1,4 +1,7 @@
-//! The launcher itself: updating, and its place in ~/.local/bin and the app menu.
+//! The launcher itself: updating, and its place in ~/.local/bin and the app menu. With
+//! `--features packaged`, the distribution owns both: update() and install() become stubs
+//! that tell the player to use their package manager, and the rest of this module is dormant.
+#![cfg_attr(feature = "packaged", allow(dead_code, unused_imports))]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -51,6 +54,17 @@ pub fn latest_launcher(data: Option<&Value>) -> Option<(String, Item)> {
     newer(&version, VERSION).then_some((version, item))
 }
 
+/// Packaged builds (AUR, Nix, …) hand updating to the distribution: this is a stub that says so.
+#[cfg(feature = "packaged")]
+pub fn update() -> R<Option<String>> {
+    tell(
+        &format!("{APP_NAME} is installed by your system's package manager; update it from there."),
+        false,
+    );
+    Ok(None)
+}
+
+#[cfg(not(feature = "packaged"))]
 pub fn update() -> R<Option<String>> {
     let data = manifest(true);
     let known = data.as_ref().and_then(|d| d.get("self")).and_then(|s| s.get(self_key())).and_then(|r| r.get("url")).is_some();
@@ -164,11 +178,34 @@ fn write_menu_entries(target: &Path, terminal: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Packaged builds: the system package manager owns the binary and the desktop entry. The launcher
+/// never writes to ~/.local/bin or ~/.local/share, and `install`/`refresh-install` are no-ops that tell
+/// the player where to look.
+#[cfg(feature = "packaged")]
+pub fn is_installed() -> bool {
+    true
+}
+
+#[cfg(feature = "packaged")]
+pub fn install() -> R<Option<String>> {
+    tell(
+        &format!("{APP_NAME} is installed by your system's package manager; nothing to do here."),
+        false,
+    );
+    Ok(None)
+}
+
+#[cfg(feature = "packaged")]
+pub fn refresh_install() {}
+
+#[cfg(not(feature = "packaged"))]
+#[cfg(not(feature = "packaged"))]
 pub fn is_installed() -> bool {
     installed().exists()
         && std::iter::once(format!("{APP_ID}.desktop")).chain(old_desktop_files()).any(|f| apps_dir().join(f).exists())
 }
 
+#[cfg(not(feature = "packaged"))]
 pub fn install() -> R<Option<String>> {
     fs::create_dir_all(bin_dir())?;
     let target = installed();
@@ -190,6 +227,7 @@ pub fn install() -> R<Option<String>> {
 }
 
 /// After an update: the installed launcher brings its app menu entries and icons up to date (quietly).
+#[cfg(not(feature = "packaged"))]
 pub fn refresh_install() {
     if exe_path() != realpath(&installed()) || !is_installed() {
         return;

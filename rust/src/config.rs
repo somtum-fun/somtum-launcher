@@ -157,6 +157,7 @@ pub fn bin_dir() -> PathBuf {
     home().join(".local/bin")
 }
 
+#[cfg_attr(feature = "packaged", allow(dead_code))]
 pub fn installed() -> PathBuf {
     bin_dir().join(DATA_NAME)
 }

@@ -9,6 +9,10 @@ license = "MIT"
 [features]
 # Somtum Launcher Dev, for the development server (blueskychan.dev): its own folders, names and menu entries.
 dev = []
+# A distribution package (AUR, Nix, …) owns updating and the desktop file: the launcher never writes to
+# ~/.local/bin, never writes icons or .desktop files, and `somtum update`/`install` tell the player to
+# use their package manager. Everything else — game downloads, Wine, settings — is unchanged.
+packaged = []
 
 [dependencies]
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
