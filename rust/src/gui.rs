@@ -220,6 +220,12 @@ pub enum Msg {
     Choose(Field),
     Chosen(Field, Option<String>),
     WineChoice(Choice),
+    #[cfg(unix)]
+    WineEnv(Choice),
+    #[cfg(unix)]
+    InstallSomtumWine,
+    #[cfg(unix)]
+    ShareSongs,
     SteamRun(Choice),
     NoIcu(bool),
     Advanced,
@@ -291,6 +297,8 @@ struct App {
     streams: Vec<Choice>,
     client_streams: Vec<Choice>,
     wine_choices: Vec<Choice>,
+    #[cfg(unix)]
+    wine_env_choices: Vec<Choice>,
     steam_choices: Vec<Choice>,
     osu_path_input: String,
     osu_wine_input: String,
@@ -343,6 +351,12 @@ impl App {
                 ("osu-wine", "osu-winello's Wine"),
                 ("wine", "The system's wine"),
                 ("custom", "Another Wine (choose it)"),
+            ]),
+            #[cfg(unix)]
+            wine_env_choices: choices(&[
+                ("auto", "Automatic (osu-winello when usable, else Somtum's Wine)"),
+                ("winello", "osu-winello"),
+                ("somtum", "Somtum's Wine"),
             ]),
             steam_choices: choices(&[("auto", "Automatic: on NixOS, when steam-run is installed"), ("always", "Always"), ("never", "Never")]),
             osu_path_input: s.str("osu_path").unwrap_or_default(),
@@ -547,6 +561,29 @@ impl App {
             Msg::WineChoice(choice) => {
                 let _ = settings::change(&[("legacy_wine", (choice.key != "auto").then(|| Value::String(choice.key.clone())))]);
                 self.refresh();
+            }
+            #[cfg(unix)]
+            Msg::WineEnv(choice) => {
+                match crate::wine::set_wine_env(&choice.key) {
+                    Ok(()) => self.refresh(),
+                    Err(e) => {
+                        self.status = e.0;
+                        self.status_error = true;
+                    }
+                }
+            }
+            #[cfg(unix)]
+            Msg::InstallSomtumWine => {
+                let data = self.data.clone();
+                return self.run(move || {
+                    crate::wine::install_somtum_wine(data.as_ref())?;
+                    crate::wine::install_osu(data.as_ref())?;
+                    Ok((Some("Somtum's Wine is ready.".into()), After::Nothing))
+                });
+            }
+            #[cfg(unix)]
+            Msg::ShareSongs => {
+                return self.run(|| crate::wine::share_songs_skins().map(|t| (Some(t), After::Nothing)));
             }
             Msg::SteamRun(choice) => {
                 let _ = settings::change(&[("steam_run", (choice.key != "auto").then(|| Value::String(choice.key.clone())))]);
@@ -1103,13 +1140,56 @@ impl App {
         }
         let mut page = column![
             heading("Settings"),
-            section("OSU-WINELLO (FOR STABLE)"),
-            self.entry(&osu_wine_placeholder, &self.osu_wine_input, Field::OsuWine),
-            Space::with_height(4),
-            small(osu_wine_hint),
-            section("WINE FOR THE LEGACY CLIENTS"),
-            pick_list(self.wine_choices.as_slice(), Some(wine_choice.clone()), Msg::WineChoice).style(dropdown).menu_style(dropdown_menu),
         ];
+        #[cfg(unix)]
+        {
+            use crate::wine::{self, EnvState, WineEnv};
+            let active = wine::active_env(s);
+            let chosen = WineEnv::from_setting(s.str("wine_env").as_deref());
+            let env_choice = pick(&self.wine_env_choices, chosen.setting());
+            let winello_state = wine::winello_state();
+            let somtum_state = wine::somtum_wine_state();
+            let line = |label: &str, st: &EnvState, active_here: bool| -> String {
+                let tag = if active_here { " · in use" } else { "" };
+                match st {
+                    EnvState::Usable => format!("• {label}: ready{tag}"),
+                    other => format!("• {label}: {}{tag}", other.reason().unwrap_or("not usable")),
+                }
+            };
+            let winello_text = line("osu-winello", &winello_state, matches!(active, WineEnv::Winello));
+            let somtum_text = line("Somtum's Wine", &somtum_state, matches!(active, WineEnv::Somtum));
+            page = page
+                .push(section("RUN OSU! WITH"))
+                .push(small(
+                    "Pick the Wine environment for osu!(stable) and the legacy builds. Automatic uses \
+                     osu-winello when it's usable, otherwise downloads Somtum's own Wine.",
+                ))
+                .push(Space::with_height(8))
+                .push(pick_list(self.wine_env_choices.as_slice(), Some(env_choice), Msg::WineEnv).style(dropdown).menu_style(dropdown_menu))
+                .push(Space::with_height(8))
+                .push(small(winello_text))
+                .push(small(somtum_text))
+                .push(Space::with_height(8));
+            let needs_somtum_install = matches!(somtum_state, EnvState::NotInstalled(_) | EnvState::OsuMissing(_))
+                && !matches!(somtum_state, EnvState::NotOnArch(_));
+            let mut buttons = row![].spacing(10);
+            if needs_somtum_install {
+                buttons = buttons.push(quiet("Install Somtum's Wine", (!self.busy).then_some(Msg::InstallSomtumWine)));
+            }
+            let can_share = matches!(winello_state, EnvState::Usable) && matches!(somtum_state, EnvState::Usable);
+            if can_share {
+                buttons = buttons.push(quiet("Share Songs/Skins", (!self.busy).then_some(Msg::ShareSongs)));
+            }
+            if needs_somtum_install || can_share {
+                page = page.push(buttons);
+            }
+        }
+        page = page.push(section("OSU-WINELLO (FOR STABLE)"))
+            .push(self.entry(&osu_wine_placeholder, &self.osu_wine_input, Field::OsuWine))
+            .push(Space::with_height(4))
+            .push(small(osu_wine_hint))
+            .push(section("WINE FOR THE LEGACY CLIENTS"))
+            .push(pick_list(self.wine_choices.as_slice(), Some(wine_choice.clone()), Msg::WineChoice).style(dropdown).menu_style(dropdown_menu));
         if wine_choice.key == "custom" {
             page = page.push(Space::with_height(8)).push(self.entry("/path/to/wine", &self.wine_path_input, Field::WinePath));
         }
