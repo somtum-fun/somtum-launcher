@@ -6,7 +6,7 @@ pkgdesc="Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/somtum-fun/somtum-launcher"
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme' 'winetricks')
 makedepends=('rust' 'cargo')
 optdepends=(
     'osu-winello: play osu!(stable) via the community Wine for osu!'

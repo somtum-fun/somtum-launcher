@@ -403,88 +403,59 @@ pub fn somtum_env_vars() -> Vec<(String, String)> {
     ]
 }
 
-/// Downloads ppy's osu!install.exe and runs it inside Somtum's Wine. ppy's installer has no silent
-/// mode, so this opens the installer window: the player clicks through and the launcher watches
-/// for the resulting osu!.exe. The default install location ends up in the prefix's user Local
-/// AppData — `pick_installed_osu()` finds it afterwards and writes the winepath file.
+/// Installs osu! into Somtum's Wine prefix without going through ppy's installer. osu-winello
+/// does this by placing `osu!.exe` into a target folder; osu! self-updates its own libraries
+/// from ppy's update host on first start. ppy's installer has no silent mode and a scripted
+/// click-through is fragile, so the launcher fetches the top-level `osu!.exe` directly from
+/// `m1.ppy.sh` and lets the game pull the rest.
+///
+/// Layout mirrors osu-winello's user target: `drive_c/users/<user>/AppData/Local/osu!/osu!.exe`.
+/// The winepath (`Z:\...`) is written to `osu-exe-winepath` so stable.rs can reach it.
 pub fn install_osu(_manifest: Option<&Value>) -> R<()> {
-    let wine = somtum_wine_binary().ok_or_else(|| Fail("Somtum's Wine binary isn't there.".into()))?;
+    let _ = somtum_wine_binary().ok_or_else(|| Fail("Somtum's Wine binary isn't there.".into()))?;
     init_prefix()?;
-    let installer = wine_root().join("osu!install.exe");
+
+    // Find the prefix's main user folder (anything in drive_c/users that isn't Public).
+    let user_dir = pick_prefix_user()?;
+    let target_dir = user_dir.join("AppData/Local/osu!");
+    fs::create_dir_all(&target_dir)?;
+    let target = target_dir.join("osu!.exe");
+
     let item = Item {
-        url: "https://m1.ppy.sh/r/osu!install.exe".into(),
+        url: "https://m1.ppy.sh/r/osu!.exe".into(),
         size: None,
         sha256: None,
     };
-    download(&item, &installer, "Downloading ppy's osu! installer...")?;
-    // Make it executable (Wine doesn't care, but the file's a download: set 755 for clarity).
-    let _ = fs::set_permissions(&installer, fs::Permissions::from_mode(0o755));
+    download(&item, &target, "Downloading osu!.exe from ppy...")?;
+    let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
 
-    say("Opening ppy's osu! installer. Follow its steps, then come back here.");
-    let mut cmd = Command::new(&wine);
-    cmd.arg(&installer);
-    cmd.env("WINEPREFIX", wine_prefix_dir());
-    cmd.env("WINEARCH", "win64");
-    cmd.env("WINEDEBUG", "-all");
-    cmd.stdin(Stdio::null());
-    if let Some((_, file)) = crate::logs::output_file("somtum-wine-osu-installer", &cmd) {
-        if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
-            cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
-        } else {
-            cmd.stdout(Stdio::null()).stderr(Stdio::null());
-        }
-    } else {
-        cmd.stdout(Stdio::null()).stderr(Stdio::null());
-    }
-    let status = cmd.status().map_err(|e| Fail(format!("wine couldn't start ({e})")))?;
-    remove(&installer);
-    if !status.success() {
-        return fail("ppy's osu! installer didn't finish. Please try again.");
-    }
-    let found = pick_installed_osu()?;
-    fs::write(somtum_osu_exe_path_file(), &found)?;
-    say(&format!("osu! installed. ({found})"));
+    // Translate the host path to a Z: winepath for stable.rs's launcher argument.
+    let host_s = target.to_string_lossy().replace('/', "\\");
+    let winepath = format!("Z:{host_s}");
+    fs::write(somtum_osu_exe_path_file(), &winepath)?;
+    say(&format!(
+        "osu! placed in the Wine prefix. The game self-updates on first start.\n{}",
+        target.display()
+    ));
     Ok(())
 }
 
-/// Finds the osu!.exe inside the Wine prefix. ppy's installer's default lands in
-/// `drive_c/users/<user>/Local Settings/Application Data/osu!/osu!.exe` (XP-shaped path) which
-/// the newer Wine maps to `drive_c/users/<user>/AppData/Local/osu!/osu!.exe`.
-fn pick_installed_osu() -> R<String> {
-    let drive_c = wine_prefix_dir().join("drive_c");
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    for base in ["users"].iter() {
-        if let Ok(users) = fs::read_dir(drive_c.join(base)) {
-            for u in users.flatten() {
-                let name = u.file_name();
-                if name == "Public" {
-                    continue;
-                }
-                for sub in [
-                    "AppData/Local/osu!/osu!.exe",
-                    "Local Settings/Application Data/osu!/osu!.exe",
-                ] {
-                    let p = u.path().join(sub);
-                    if p.exists() {
-                        candidates.push(p);
-                    }
-                }
-            }
-        }
-    }
-    // Program Files fallback (old installer default).
-    for pf in ["Program Files/osu!/osu!.exe", "Program Files (x86)/osu!/osu!.exe"] {
-        let p = drive_c.join(pf);
-        if p.exists() {
-            candidates.push(p);
-        }
-    }
-    let pick = candidates.into_iter().next().ok_or_else(|| {
-        Fail("The installer finished but osu!.exe wasn't found in the Wine prefix. Please try again.".into())
+/// The prefix's main user directory (anything under drive_c/users that isn't Public). Wine
+/// creates one named after $USER on first wineboot, so there's one definite answer.
+fn pick_prefix_user() -> R<PathBuf> {
+    let users_dir = wine_prefix_dir().join("drive_c/users");
+    let users = fs::read_dir(&users_dir).map_err(|e| {
+        Fail(format!("The Wine prefix has no users folder yet ({e}). Set up Somtum's Wine first."))
     })?;
-    // Translate the host path to a Z: winepath.
-    let s = pick.to_string_lossy().replace('/', "\\");
-    Ok(format!("Z:{s}"))
+    for u in users.flatten() {
+        if u.file_name() == "Public" {
+            continue;
+        }
+        if u.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            return Ok(u.path());
+        }
+    }
+    fail("Couldn't find a user folder in the Wine prefix. Re-run `somtum wine install`.")
 }
 
 /// Songs/Skins shared between the two prefixes. Points `<somtum-wine-prefix>/.../osu!/Songs` and

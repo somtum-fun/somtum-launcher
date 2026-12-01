@@ -13,6 +13,7 @@ pkgbase = somtum-launcher
 	depends = fontconfig
 	depends = freetype2
 	depends = hicolor-icon-theme
+	depends = winetricks
 	optdepends = osu-winello: play osu!(stable) via the community Wine for osu!
 	optdepends = zenity: menu outside a terminal when the window cannot open
 	optdepends = steam-run: run the games with bundled libraries on non-standard systems

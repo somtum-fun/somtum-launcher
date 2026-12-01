@@ -133,10 +133,16 @@ Settings → "Run osu! with" (`somtum set wine-env auto|winello|somtum`):
   (or `~/.local/bin/osu-wine`). Install with the one-liner on their README.
 - **Somtum's Wine** — downloaded on first use: NelloKudo's WineBuilder `wine-osu` (wow64), pinned
   by sha256 in our manifest and unpacked under `~/.local/share/somtum/wine`. `somtum wine install`
-  does the whole thing in one go: downloads Wine, creates the prefix, and opens ppy's installer
-  so you click through once. `somtum wine status` prints what would be used now and why.
+  does the whole thing in one go: downloads Wine, creates the prefix (wineboot + the winetricks
+  verbs osu-winello uses: dotnet48, dotnet20, gdiplus_winxp, meiryo, dxvk, win10), fetches
+  `osu!.exe` directly from `m1.ppy.sh/r/osu!.exe` and lets osu! self-update on first start — so
+  no interactive installer. `somtum wine status` prints what would be used now and why.
   `somtum wine share-songs` symlinks osu-winello's Songs/Skins into Somtum's prefix (never
   deletes anything).
+
+  **Needs `winetricks` on PATH.** The AUR packages pull it in automatically; the Nix flake ships
+  it in the FHS env. On other distributions install it from your package manager
+  (`apt install winetricks`, `dnf install winetricks`, …).
 
 Options that are not usable in the launcher window are greyed with the reason (not installed,
 installed but osu! not set up, not on ARM, Flatpak sandbox can't run host programs).

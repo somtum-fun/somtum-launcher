@@ -122,6 +122,8 @@
             curl
             cabextract
             icoutils
+            # Somtum's Wine installs .NET/fonts/DXVK through winetricks (ported from osu-winello).
+            winetricks
 
             # Desktop integration (menu, xdg-open for in-game links)
             xdg-utils
