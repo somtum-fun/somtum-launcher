@@ -4,6 +4,7 @@ version = "2.3.13"
 edition = "2021"
 description = "Somtum Launcher: plays somtum.fun's clients"
 publish = false
+license = "MIT"
 
 [features]
 # Somtum Launcher Dev, for the development server (blueskychan.dev): its own folders, names and menu entries.

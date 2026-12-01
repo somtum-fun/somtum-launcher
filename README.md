@@ -1,6 +1,6 @@
 # Somtum Launcher
 
-One program to play on [somtum.fun](https://osu.blueskychan.dev): **TumThai** (our lazer client), your own
+One program to play on [somtum.fun](https://somtum.fun): **TumThai** (our lazer client), your own
 **osu!(stable)** with our anti-cheat and the Relax/Autopilot patcher, and the **legacy** clients from 2008 to 2015.
 
 > somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd.
@@ -27,7 +27,7 @@ On Windows the prompt comes back before the output: use `start /wait somtum-laun
 | Legacy | Downloads the chosen patched build the first time (into `%LocalAppData%\somtum\legacy\<build>`), then starts it. Remembers the last one. |
 | Settings | Where osu!.exe is, the download folder, links. |
 
-Everything comes from [dl.blueskychan.dev/manifest.json](https://dl.blueskychan.dev/manifest.json), the list
+Everything comes from [dl.somtum.fun/manifest.json](https://dl.somtum.fun/manifest.json), the list
 the website's download page uses too:
 
 - **Stable** uses the Somtum Patcher listed there (`patcher`): the launcher downloads it when its version
@@ -36,14 +36,14 @@ the website's download page uses too:
 - **The launcher updates itself** from the list's `self` entry (`version`, `windows_x64.url`/`size`).
 
 It keeps its files in `%LocalAppData%\somtum\` only, sends nothing anywhere except downloads from
-dl.blueskychan.dev, and doesn't start with Windows.
+dl.somtum.fun, and doesn't start with Windows.
 
 ## Linux
 
 `linux/somtum` is the Linux launcher: one Python 3 file, with a window like the Windows launcher's (GTK 4).
 
 ```sh
-curl -L https://dl.blueskychan.dev/launcher/somtum-linux-1.1.0 -o somtum
+curl -L https://dl.somtum.fun/launcher/somtum-linux-2.0.0 -o somtum
 python3 somtum install      # ~/.local/bin/somtum, and "Somtum Launcher" and "TumThai" in the app menu, with our icons
 somtum                      # the window: TumThai, Stable, Legacy (2008-2015), Settings
 somtum lazer | somtum stable [--no-patcher] | somtum legacy [BUILD] | somtum legacy --list | somtum update
@@ -95,10 +95,10 @@ that has WindowsDesktop support.
 
 ## Publishing
 
-Copy the exe to `dl.blueskychan.dev/launcher/somtum-launcher-<version>.exe` and add to `manifest.json`:
+Copy the exe to `dl.somtum.fun/launcher/somtum-launcher-<version>.exe` and add to `manifest.json`:
 
 ```json
-"self": { "version": "1.0.0", "windows_x64": { "url": "https://dl.blueskychan.dev/launcher/somtum-launcher-1.0.0.exe", "size": 174592 } }
+"self": { "version": "1.0.0", "windows_x64": { "url": "https://dl.somtum.fun/launcher/somtum-launcher-1.0.0.exe", "size": 174592 } }
 ```
 
 Bump `<Version>` in `Somtum.Launcher.csproj` for every release: launchers older than `self.version` offer the update.
@@ -108,3 +108,7 @@ Bump `<Version>` in `Somtum.Launcher.csproj` for every release: launchers older 
 Fork the repository, make your change and open a pull request. Our team believes in using AI as an
 assistant, always under human review. Low-effort AI-generated ("slop") pull requests may be closed
 without notice.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The somtum.fun and TumThai logos are the server's own; osu! is a trademark of ppy Pty Ltd.
