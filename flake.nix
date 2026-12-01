@@ -93,24 +93,24 @@
             # X11 / Wayland
             libxkbcommon
             wayland
-            xorg.libX11
-            xorg.libXcomposite
-            xorg.libXcursor
-            xorg.libXext
-            xorg.libXi
-            xorg.libXrandr
-            xorg.libXrender
-            xorg.libXfixes
-            xorg.libXxf86vm
-            xorg.libXScrnSaver
+            libx11
+            libxcomposite
+            libxcursor
+            libxext
+            libxi
+            libxrandr
+            libxrender
+            libxfixes
+            libxxf86vm
+            libxscrnsaver
 
-            # Fonts
+            # Fonts (corefonts is unfree; the launcher's own Wine setup installs Tahoma into
+            # the prefix via winetricks, so free replacements here are enough for the FHS env).
             fontconfig
             freetype
             cairo
             dejavu_fonts
             liberation_ttf
-            corefonts
             noto-fonts
             noto-fonts-cjk-sans
 
@@ -173,7 +173,7 @@
             libGL
             libxkbcommon
             wayland
-            xorg.libX11
+            libx11
             fontconfig
             freetype
           ]);
