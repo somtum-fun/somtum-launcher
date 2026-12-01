@@ -279,10 +279,21 @@ pub fn install_somtum_wine(manifest: Option<&Value>) -> R<()> {
     Ok(())
 }
 
-/// Minimum viable prefix bootstrap: `wineboot --init` (creates `wine_prefix_dir()`), then a
-/// Windows-7 version pin via `wine reg add`. Mirrors the core calls in osu-winello.sh; the fuller
-/// pieces (corefonts, tahoma, gdiplus, dsound, audio driver registry, `winetricks arial`) are
-/// TODOs to add once the first real run tells us what osu! needs for cold-launch audio/fonts.
+/// Prefix bootstrap, ported from osu-winello.sh's `reconfigurePrefix fresh` path:
+/// 1. `wineboot --init` — creates the prefix.
+/// 2. winetricks (one shot): `nocrashdialog autostart_winedbg=disabled dotnet48 dotnet20
+///    gdiplus_winxp meiryo dxvk win10`. These are the verbs osu-winello runs when it doesn't
+///    have its prebuilt prefix tarball; they install the .NET and font pieces osu! loads at
+///    startup, install DXVK for GL→DX dispatch, and set the Windows version to 10.
+/// 3. Registry: `WINEDLLOVERRIDES="winemenubuilder.exe=;"` kept via the environment so Wine
+///    doesn't write .desktop entries for installed programs.
+///
+/// Winetricks is invoked with fsync/esync/ntsync OFF (per osu-winello.sh), to match the state
+/// osu-winello's installer leaves the prefix in. Those are re-enabled when the game starts, in
+/// `somtum_env_vars()`.
+///
+/// Marked done with `.somtum-initialised` in the prefix root. Re-running the function on an
+/// initialised prefix is a no-op (osu-winello is the same way: it re-runs only on --fixprefix).
 fn init_prefix() -> R<()> {
     let wine = somtum_wine_binary().ok_or_else(|| Fail("Somtum's Wine binary isn't there.".into()))?;
     fs::create_dir_all(wine_prefix_dir())?;
@@ -290,37 +301,106 @@ fn init_prefix() -> R<()> {
     if marker.exists() {
         return Ok(());
     }
-    say("Setting up the Wine prefix...");
-    let base_env = |cmd: &mut Command| {
+    say("Setting up the Wine prefix (this takes a few minutes the first time)...");
+    let prefix_env = |cmd: &mut Command, for_winetricks: bool| {
         cmd.env("WINEPREFIX", wine_prefix_dir());
         cmd.env("WINEARCH", "win64");
-        cmd.env("WINEDEBUG", "-all");
-        cmd.env("DISPLAY", std::env::var_os("DISPLAY").unwrap_or_default());
-        // Keep GL and font paths visible; the FHS wrapper (on NixOS) provides the real libs.
+        cmd.env("WINEDLLOVERRIDES", "winemenubuilder.exe=;");
+        cmd.env("LC_ALL", "en_US.UTF-8");
+        cmd.env("LANG", "en_US.UTF-8");
+        if for_winetricks {
+            cmd.env("WINEDEBUG", "-wineboot,-fixme-all");
+            cmd.env("WINEESYNC", "0");
+            cmd.env("WINEFSYNC", "0");
+            cmd.env("WINENTSYNC", "0");
+        } else {
+            cmd.env("WINEDEBUG", "-all");
+        }
+        // Make our Wine's bin/ take precedence so winetricks finds its matching tools.
+        if let Some(parent) = wine.parent() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut new = std::ffi::OsString::from(parent);
+            new.push(":");
+            new.push(&path);
+            cmd.env("PATH", new);
+        }
     };
 
     // 1. wineboot --init.
     let mut cmd = Command::new(&wine);
     cmd.arg("wineboot").arg("--init");
-    base_env(&mut cmd);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    prefix_env(&mut cmd, false);
+    cmd.stdin(Stdio::null());
+    if let Some((_, file)) = crate::logs::output_file("somtum-wine-prefix-init", &cmd) {
+        if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
+            cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
     let status = cmd.status().map_err(|e| Fail(format!("wineboot failed ({e})")))?;
     if !status.success() {
         return fail("Setting up the Wine prefix failed. See the log for details.");
     }
 
-    // 2. Windows 7 (osu! stable's recommended compat level; osu-winello does the same).
-    let mut cmd = Command::new(&wine);
-    cmd.args([
-        "reg", "add",
-        r"HKEY_CURRENT_USER\Software\Wine", "/v", "Version", "/d", "win7", "/f",
-    ]);
-    base_env(&mut cmd);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let _ = cmd.status();
+    // 2. winetricks verbs (osu-winello's fresh-path list).
+    let winetricks = crate::sys::which("winetricks").ok_or_else(|| {
+        Fail(
+            "winetricks isn't on PATH; it's needed to set up Somtum's Wine prefix (dotnet/fonts/DXVK). \
+             Install it from your distribution and run `somtum wine install` again.".into(),
+        )
+    })?;
+    say("Installing .NET, fonts and DXVK into the prefix (downloads from Microsoft and GitHub)...");
+    let verbs = [
+        "nocrashdialog",
+        "autostart_winedbg=disabled",
+        "dotnet48",
+        "dotnet20",
+        "gdiplus_winxp",
+        "meiryo",
+        "dxvk",
+        "win10",
+    ];
+    let mut cmd = Command::new(&winetricks);
+    cmd.arg("-q").args(verbs);
+    prefix_env(&mut cmd, true);
+    cmd.env("WINE", &wine);
+    cmd.stdin(Stdio::null());
+    if let Some((_, file)) = crate::logs::output_file("somtum-wine-winetricks", &cmd) {
+        if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {
+            cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let status = cmd.status().map_err(|e| Fail(format!("winetricks failed ({e})")))?;
+    if !status.success() {
+        return fail(
+            "Setting up the Wine prefix failed partway through (winetricks). The log has the details; \
+             re-running `somtum wine install` picks up where it left off.",
+        );
+    }
 
     fs::write(&marker, format!("{}\n", chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ")))?;
+    say("Prefix is ready.");
     Ok(())
+}
+
+/// Environment variables for running osu! inside Somtum's Wine prefix. Called by stable.rs and
+/// the legacy builds (follow-up) when env == Somtum.
+pub fn somtum_env_vars() -> Vec<(String, String)> {
+    vec![
+        ("WINEPREFIX".into(), wine_prefix_dir().to_string_lossy().into_owned()),
+        ("WINEARCH".into(), "win64".into()),
+        ("WINEDLLOVERRIDES".into(), "winemenubuilder.exe=;".into()),
+        ("WINEDEBUG".into(), "-all".into()),
+        ("LC_ALL".into(), "en_US.UTF-8".into()),
+        ("LANG".into(), "en_US.UTF-8".into()),
+    ]
 }
 
 /// Downloads ppy's osu!install.exe and runs it inside Somtum's Wine. ppy's installer has no silent

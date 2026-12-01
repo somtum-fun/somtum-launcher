@@ -99,12 +99,7 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
                 .ok_or_else(|| Fail("Somtum's Wine binary disappeared.".into()))?;
             let osu_exe = crate::wine::somtum_osu_exe()
                 .ok_or_else(|| Fail("Somtum's Wine has no osu!.exe path recorded.".into()))?;
-            let env_vars = vec![
-                ("WINEPREFIX".to_string(), crate::wine::wine_prefix_dir().to_string_lossy().into_owned()),
-                ("WINEARCH".to_string(), "win64".to_string()),
-                ("WINEDEBUG".to_string(), "-all".to_string()),
-            ];
-            (wine, osu_exe, env_vars)
+            (wine, osu_exe, crate::wine::somtum_env_vars())
         }
         _ => {
             // Automatic (winello usable) or explicit Winello.
