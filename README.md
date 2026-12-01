@@ -84,6 +84,65 @@ it's there). Without it, `somtum` says how to get it and falls back to the menu 
 Release: bump `VERSION` in the script, copy it to `~/.cache/somtum-dist/launcher/somtum-linux`, set
 `LAUNCHER_LINUX_VERSION` in `publish.py` and run it (the manifest's `self.linux_x64`).
 
+## Installing on Linux from a distribution package
+
+### Arch (AUR)
+
+Two PKGBUILDs under [`linux/aur/`](linux/aur/):
+
+```sh
+# Binary from the GitHub release:
+yay -S somtum-launcher-bin
+# Or build from source (needs rust/cargo):
+yay -S somtum-launcher
+```
+
+Both install the same binary at `/usr/bin/somtum`, the two `.desktop` entries, the AppStream
+metainfo and the icons. The AUR package is built with the `packaged` cargo feature, so the
+launcher never writes to `~/.local/bin` or `~/.local/share/applications` — update it with
+`pacman`/`yay`.
+
+### NixOS
+
+A `flake.nix` at the repo root packages the launcher wrapped in `buildFHSEnv` so the Wine the
+launcher downloads can find GL/Vulkan/audio/X11/Wayland/font libraries on NixOS:
+
+```sh
+nix run github:somtum-fun/somtum-launcher           # one-shot
+nix build github:somtum-fun/somtum-launcher         # ./result/bin/somtum
+nix develop github:somtum-fun/somtum-launcher       # cargo + deps for contributors
+```
+
+Or from a checkout: `nix run . -- lazer`, `nix build .`. Add the flake to your system config
+for a permanent install. [nix-gaming](https://github.com/fufexan/nix-gaming) ships a Nix
+`wine-osu` that is an alternative to Somtum's downloaded Wine; point Settings → "Run osu! with"
+at your system `osu-wine` if you prefer theirs.
+
+### Flatpak
+
+Planned, later. The `packaged` feature already covers the launcher side; a Flatpak manifest
+will live under `linux/flatpak/` once the publishing story is ready.
+
+## Running osu!(stable) on Linux: Wine environments
+
+Settings → "Run osu! with" (`somtum set wine-env auto|winello|somtum`):
+
+- **Automatic** (default) — uses **osu-winello** when it's installed and its osu! folder is set
+  up; otherwise falls back to **Somtum's Wine**.
+- **osu-winello** — requires [osu-winello](https://github.com/NelloKudo/osu-winello) on PATH
+  (or `~/.local/bin/osu-wine`). Install with the one-liner on their README.
+- **Somtum's Wine** — downloaded on first use: NelloKudo's WineBuilder `wine-osu` (wow64), pinned
+  by sha256 in our manifest and unpacked under `~/.local/share/somtum/wine`. `somtum wine install`
+  does the whole thing in one go: downloads Wine, creates the prefix, and opens ppy's installer
+  so you click through once. `somtum wine status` prints what would be used now and why.
+  `somtum wine share-songs` symlinks osu-winello's Songs/Skins into Somtum's prefix (never
+  deletes anything).
+
+Options that are not usable in the launcher window are greyed with the reason (not installed,
+installed but osu! not set up, not on ARM, Flatpak sandbox can't run host programs).
+
+The legacy 2008–2015 builds use the same choice.
+
 ## Building
 
 ```sh
