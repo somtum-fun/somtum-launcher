@@ -7,7 +7,30 @@ use std::path::PathBuf;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(feature = "dev")]
+#[cfg(all(feature = "fd", feature = "dev"))]
+compile_error!("features `fd` and `dev` are mutually exclusive");
+
+#[cfg(feature = "fd")]
+mod names {
+    pub const DEV: bool = true;
+    pub const SERVER_NAME: &str = "freedomdive.dev";
+    pub const APP_NAME: &str = "Somtum Launcher (freedomdive)";
+    pub const LAZER_NAME: &str = "TumThai (freedomdive)";
+    pub const LAZER_NEXT_NAME: &str = "TumThai!Next (freedomdive)";
+    pub const DATA_NAME: &str = "somtum-freedomdive";
+    pub const APP_ID: &str = "dev.freedomdive.Launcher";
+    pub const LAZER_ID: &str = "dev.freedomdive.TumThai";
+    pub const LAZER_NEXT_ID: &str = "dev.freedomdive.TumThaiNext";
+    pub const ICON_LAUNCHER: &str = "somtum-launcher-freedomdive";
+    pub const ICON_LAZER: &str = "tumthai-freedomdive";
+    #[cfg_attr(unix, allow(dead_code))]
+    pub const LAZER_PACK_ID: &str = "TumThaiFreedomdive";
+    #[cfg_attr(unix, allow(dead_code))]
+    pub const UNINSTALL_KEY: &str = "SomtumLauncherFreedomdive";
+    pub const LAZER_DATA_DIRS: [&str; 2] = ["TumThaiFreedomdive", "osu-tumthai-freedomdive"];
+}
+
+#[cfg(all(feature = "dev", not(feature = "fd")))]
 mod names {
     pub const DEV: bool = true;
     pub const SERVER_NAME: &str = "blueskychan.dev";
@@ -29,7 +52,7 @@ mod names {
     pub const LAZER_DATA_DIRS: [&str; 2] = ["TumThaiDev", "osu-tumthai-dev"];
 }
 
-#[cfg(not(feature = "dev"))]
+#[cfg(all(not(feature = "dev"), not(feature = "fd")))]
 mod names {
     pub const DEV: bool = false;
     pub const SERVER_NAME: &str = "somtum.fun";

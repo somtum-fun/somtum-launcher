@@ -12,9 +12,10 @@ import platform
 import sys
 import urllib.request
 
-# 'somtum' (somtum.fun) or 'dev' (blueskychan.dev); the build writes the dev copy with this line changed.
+# 'somtum' (somtum.fun), 'dev' (blueskychan.dev) or 'fd' (freedomdive.dev rehearsal);
+# the build writes the dev / fd copies with this line changed.
 SERVER = 'somtum'
-HOST = 'dl.blueskychan.dev' if SERVER == 'dev' else 'dl.somtum.fun'
+HOST = {'dev': 'dl.blueskychan.dev', 'fd': 'dl.freedomdive.dev'}.get(SERVER, 'dl.somtum.fun')
 KEYS = {'x86_64': 'linux_x86_64', 'amd64': 'linux_x86_64', 'aarch64': 'linux_aarch64', 'arm64': 'linux_aarch64'}
 
 

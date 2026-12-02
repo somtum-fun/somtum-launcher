@@ -9,6 +9,9 @@ license = "MIT"
 [features]
 # Somtum Launcher Dev, for the development server (blueskychan.dev): its own folders, names and menu entries.
 dev = []
+# Somtum Launcher (freedomdive), for the freedomdive.dev rehearsal server: its own folders / names / ids so it
+# installs side-by-side with the prod + dev launchers. Not combinable with `dev`.
+fd = []
 # A distribution package (AUR, Nix, …) owns updating and the desktop file: the launcher never writes to
 # ~/.local/bin, never writes icons or .desktop files, and `somtum update`/`install` tell the player to
 # use their package manager. Everything else — game downloads, Wine, settings — is unchanged.
