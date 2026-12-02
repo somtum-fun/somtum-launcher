@@ -193,12 +193,37 @@ fn launch_failed() -> Fail {
 
 // ── TumThai: installed with its own installer (Velopack), then it updates itself ────────────────
 
-/// Velopack's launch stub in its own folder in %LocalAppData%: named after the package's main exe
-/// (tumthai.exe), or after its title (TumThai.exe, TumThai Dev.exe) in older installs.
-pub fn lazer_stub() -> PathBuf {
-    let dir = local_app_data().join(LAZER_PACK_ID);
-    let stubs = [dir.join("tumthai.exe"), dir.join(format!("{LAZER_NAME}.exe"))];
-    stubs.iter().find(|p| p.exists()).unwrap_or(&stubs[0]).clone()
+/// The setting holding the package id of the TumThai setup this launcher last installed: the installer
+/// decides the folder, so what the download is called is what we go looking for afterwards.
+const LAZER_PACK_SETTING: &str = "lazer_pack_id";
+
+/// The package ids TumThai may be installed under, most likely first: the one we installed last (the
+/// download server may serve another flavour's packages), then this build's own.
+fn lazer_pack_ids() -> Vec<String> {
+    let mut ids: Vec<String> = Settings::load().str(LAZER_PACK_SETTING).into_iter().collect();
+    if !ids.iter().any(|id| id == LAZER_PACK_ID) {
+        ids.push(LAZER_PACK_ID.to_string());
+    }
+    ids
+}
+
+/// Where a Velopack package put itself: the InstallLocation in the uninstall entry its own installer wrote
+/// (wherever that is), else %LocalAppData%\<package id>. Only a real install (it has `current\`) counts.
+fn velopack_dir(id: &str) -> Option<PathBuf> {
+    let registered = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}"))
+        .ok()
+        .and_then(|key| key.get_value::<String, _>("InstallLocation").ok())
+        .map(PathBuf::from)
+        .filter(|dir| crate::velopack::is_install(dir));
+    registered.or_else(|| Some(local_app_data().join(id)).filter(|dir| crate::velopack::is_install(dir)))
+}
+
+/// Velopack's launch stub of the installed TumThai: named after the package's main exe (tumthai.exe), or
+/// after its title (TumThai.exe, TumThai Dev.exe) in older installs. None when none is installed.
+pub fn lazer_stub() -> Option<PathBuf> {
+    let preferred = ["tumthai.exe".to_string(), format!("{LAZER_NAME}.exe")];
+    lazer_pack_ids().iter().filter_map(|id| velopack_dir(id)).find_map(|dir| crate::velopack::stub_at(&dir, &preferred))
 }
 
 /// An older launcher's portable copy of a stream (%LocalAppData%\somtum\lazer, lazer-next).
@@ -208,16 +233,12 @@ fn lazer_portable(next: bool) -> PathBuf {
 
 /// The installed TumThai's version (Velopack's current\sq.version), e.g. "2026.1107.1" or "2026.1107.1-next".
 pub fn installed_version(stub: &Path) -> Option<String> {
-    let text = fs::read_to_string(stub.parent()?.join("current").join("sq.version")).ok()?;
-    let start = text.find("<version>")? + "<version>".len();
-    let end = text[start..].find("</version>")? + start;
-    Some(text[start..end].trim().to_string())
+    crate::velopack::version_at(stub.parent()?)
 }
 
 /// The stream's TumThai to start, with its version, or None when it isn't installed.
 pub fn lazer_installed(next: bool) -> Option<(PathBuf, String)> {
-    let stub = lazer_stub();
-    if stub.exists() {
+    if let Some(stub) = lazer_stub() {
         let version = installed_version(&stub).unwrap_or_else(|| "?".into());
         return (version.contains("-next") == next).then_some((stub, version));
     }
@@ -227,8 +248,7 @@ pub fn lazer_installed(next: bool) -> Option<(PathBuf, String)> {
 
 /// Whether TumThai is installed as an app, but in the other stream (installing this one replaces it).
 pub fn lazer_other_stream(next: bool) -> bool {
-    let stub = lazer_stub();
-    stub.exists() && installed_version(&stub).is_some_and(|v| v.contains("-next") != next)
+    lazer_stub().and_then(|stub| installed_version(&stub)).is_some_and(|v| v.contains("-next") != next)
 }
 
 pub fn lazer_running() -> bool {
@@ -243,6 +263,9 @@ pub fn lazer(next: bool) -> R<Option<String>> {
         let Some(setup) = Item::from(release.and_then(|r| r.get("windows_x64"))) else {
             return fail(format!("Can't reach {} to download {name}. Check your connection and try again.", dl_host()));
         };
+        // Which package this setup is: the folder it installs into is named after it, so remember it before
+        // looking for the install (a server may serve packages built under another name than this build's).
+        let pack_id = crate::velopack::pack_id_from_setup(&setup.url);
         let exe = downloads().join(if next { "TumThaiNext-Setup.exe" } else { "TumThai-Setup.exe" });
         download(&setup, &exe, &format!("Downloading {name}..."))?;
         say(&format!("Installing {name}..."));
@@ -268,12 +291,28 @@ pub fn lazer(next: bool) -> R<Option<String>> {
             }
         ));
         remove(&exe);
+        if let Some(id) = &pack_id {
+            if Settings::load().str(LAZER_PACK_SETTING).as_ref() != Some(id) {
+                log(&format!("{name}'s package is {id}"));
+                let _ = settings::set_str(LAZER_PACK_SETTING, id);
+            }
+        }
         match status {
             Ok(s) if s.success() => {}
+            // The installer can stop with an error after it has put the files in place (a previous install
+            // still open, for one). What counts is whether the stream is there now.
+            Ok(s) if lazer_installed(next).is_some() => {
+                log(&format!("{name}'s installer reported {} but the install is there", s.code().unwrap_or(-1)));
+            }
+            Ok(_) if lazer_running() => {
+                return fail(format!("{name} is open. Close it, then try again."));
+            }
             Ok(s) => return fail(format!("{name}'s installer stopped with an error ({}).", s.code().unwrap_or(-1))),
             Err(e) => return fail(format!("{name}'s installer didn't start ({e}).")),
         }
         if lazer_installed(next).is_none() {
+            let where_ = lazer_stub().map(|s| s.display().to_string()).unwrap_or_else(|| "nowhere we know of".into());
+            log(&format!("{name} not found after installing (looked for {}; found {where_})", lazer_pack_ids().join(", ")));
             return fail(format!("{name} didn't install. Try its installer from the download page."));
         }
     }

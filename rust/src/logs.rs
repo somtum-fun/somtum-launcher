@@ -232,9 +232,13 @@ pub fn export_logs() -> R<String> {
     for folder in LAZER_DATA_DIRS {
         add(&mut z, &lazer_data_parent().join(folder).join("logs"), &format!("tumthai/{folder}"), true);
     }
-    // Windows: TumThai's installer and updater (Velopack) log next to the installed app.
-    if cfg!(windows) {
-        add(&mut z, &local_app_data().join(LAZER_PACK_ID), "tumthai/installer", false);
+    // Windows: TumThai's installer and updater (Velopack) log next to the installed app, wherever that is.
+    #[cfg(windows)]
+    {
+        let dir = crate::windows::lazer_stub()
+            .and_then(|stub| stub.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| local_app_data().join(LAZER_PACK_ID));
+        add(&mut z, &dir, "tumthai/installer", false);
     }
     if let Some(osu) = find_osu_exe().filter(|_| cfg!(windows)) {
         if let Some(dir) = Path::new(&osu).parent() {

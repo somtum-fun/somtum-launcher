@@ -21,6 +21,9 @@ mod settings;
 mod stable;
 mod stable_client;
 mod sys;
+// Only Windows installs Velopack packages; the helpers are here (and tested) on both.
+#[cfg_attr(unix, allow(dead_code))]
+mod velopack;
 #[cfg(unix)]
 mod wine;
 #[cfg(windows)]
