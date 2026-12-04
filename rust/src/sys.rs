@@ -153,10 +153,11 @@ fn runs_from_appimage(environ: &[u8], exe: Option<&std::path::Path>, wanted: &[V
     }
 }
 
-/// Dotted version numbers: whether `version` is newer than `than` ("1.0.10" > "1.0.9").
+/// Dotted version numbers: whether `version` is newer than `than` ("1.0.10" > "1.0.9", ignoring `-fd`/`-dev` tags).
 pub fn newer(version: &str, than: &str) -> bool {
     fn parts(v: &str) -> Option<Vec<u64>> {
-        v.split('.').map(|x| x.parse().ok()).collect()
+        let base = v.split(['-', '+']).next().unwrap_or(v);
+        base.split('.').map(|x| x.parse().ok()).collect()
     }
     match (parts(version), parts(than)) {
         (Some(a), Some(b)) => a > b,
@@ -309,6 +310,8 @@ mod tests {
     fn versions() {
         assert!(newer("1.0.10", "1.0.9"));
         assert!(newer("2.0.0", "1.0.9"));
+        assert!(newer("2.3.18-fd", "2.3.17"));
+        assert!(!newer("2.3.18-fd", "2.3.18"));
         assert!(!newer("1.0.9", "1.0.9"));
         assert!(!newer("1.0", "1.0.0"));
         assert!(!newer("x", "1.0"));

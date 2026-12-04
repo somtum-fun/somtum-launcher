@@ -586,14 +586,27 @@ impl App {
                 if !self.restart_ready {
                     self.update = install::latest_launcher(self.data.as_ref()).map(|(v, _)| v);
                 }
+                self.refresh();
                 if !self.busy {
                     if self.data.is_none() {
                         self.set_status(format!("Can't reach {}. Check your connection.", dl_host()), true);
+                    } else if force {
+                        let status = if let Some(v) = &self.update {
+                            format!("Launcher {v} is available — click \"Update to {v}\" in the sidebar.")
+                        } else if self.snap.lazer_needs && self.snap.lazer.as_ref().is_some_and(|l| l.have.is_some()) {
+                            let name = if self.snap.next { LAZER_NEXT_NAME } else { LAZER_NAME };
+                            let ver = self.snap.lazer.as_ref().and_then(|l| l.latest.as_deref()).unwrap_or("");
+                            format!("{name} {ver} is available.").trim().to_string()
+                        } else if self.snap.client_state == Some(stable_client::State::Outdated) {
+                            "A Stable client update is available.".to_string()
+                        } else {
+                            "Up to date.".to_string()
+                        };
+                        self.set_status(status, false);
                     } else {
-                        self.set_status(if force { "Up to date." } else { "" }, false);
+                        self.set_status("", false);
                     }
                 }
-                self.refresh();
                 if self.auto_lazer {
                     self.auto_lazer = false;
                     return self.run(|| games::lazer(&[], None).map(|t| (t, After::Close)));
