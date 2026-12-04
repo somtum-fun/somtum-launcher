@@ -78,7 +78,12 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     start_otd_relay();
     let s = Settings::load();
     let with_patcher = !args.iter().any(|a| a == "--no-patcher");
-    let prefix = steam_run_prefix(args, false)?;
+    let winello_cfg = crate::winello_cfg::WinelloConfig::load();
+    let prefix = if winello_cfg.has_steam_run() {
+        vec![]
+    } else {
+        steam_run_prefix(args, false)?
+    };
 
     if osu_running() {
         return fail("osu! is already running. Close it, then try again.");
@@ -132,16 +137,18 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     }
 
     say("Starting osu!...");
+    winello_cfg.log_loaded();
     // Under Wine the injector's remote-thread load deadlocks against osu!'s loader, so the Patcher's
     // --launch-and-inject mode starts osu! and loads everything in-process instead (as the Windows
     // launcher does under Wine).
     let mut command = prefix;
+    command.extend(winello_cfg.pre_launch_args.iter().cloned());
     command.push(wine.to_string_lossy().into_owned());
-    // osu-winello's osu-wine takes a `--wine` flag to run a non-osu binary in its prefix. Somtum's
-    // Wine is called directly: WINEPREFIX comes via env vars below.
+    // osu-winello's osu-wine takes `n --wine` to run a non-osu binary in its prefix without checking
+    // for osu-winello git updates. Somtum's Wine is called directly: WINEPREFIX comes via env vars below.
     let is_winello = wine_env_vars.is_empty();
     if is_winello {
-        command.push("--wine".into());
+        command.extend(["n".into(), "--wine".into()]);
     }
     command.push(winepath(&patcher_exe));
     command.push(format!("--launch-and-inject={osu_exe}"));
@@ -156,6 +163,7 @@ pub fn stable(args: &[String]) -> R<Option<String>> {
     for (k, v) in &wine_env_vars {
         cmd.env(k, v);
     }
+    winello_cfg.apply_to_command(&mut cmd, !is_winello);
     // Record logs: osu-wine's (Wine's) output, with the patcher's.
     if let Some((_, file)) = crate::logs::output_file("stable-osu-wine", &cmd) {
         if let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) {

@@ -141,13 +141,21 @@ fn system_summary() -> String {
             "osu-winello's Wine: {}",
             match find_osu_wine() {
                 Some(p) => {
-                    let v = command_output(&p.to_string_lossy(), &["--wine", "--version"], Duration::from_secs(10));
+                    let v = command_output(&p.to_string_lossy(), &["n", "--wine", "--version"], Duration::from_secs(10));
                     format!("{} ({})", p.display(), if v.is_empty() { "version unknown" } else { &v })
                 }
                 None => "not found".into(),
             }
         ),
         format!("osu-winello's osu!: {}", find_osu_exe().unwrap_or_else(|| "not found".into())),
+        format!(
+            "osu-winello configs: {}",
+            if cfg!(unix) {
+                crate::winello_cfg::WinelloConfig::load().summary().unwrap_or_else(|| "none".into())
+            } else {
+                "n/a".into()
+            }
+        ),
         format!("Wine for legacy: {}", s.str("legacy_wine").unwrap_or_else(|| "auto".into())),
         format!(
             "steam-run: {}; start without ICU: {}",

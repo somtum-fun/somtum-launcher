@@ -131,7 +131,16 @@ pub fn find_osu_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     return crate::windows::find_osu().and_then(|p| p.parent().map(PathBuf::from)).filter(|d| looks_like_osu(d));
     #[cfg(unix)]
-    return winello_osu_dir().filter(|d| looks_like_osu(d));
+    return winello_osu_dir()
+        .filter(|d| looks_like_osu(d))
+        .or_else(|| somtum_wine_osu_dir().filter(|d| looks_like_osu(d)));
+}
+
+#[cfg(unix)]
+fn somtum_wine_osu_dir() -> Option<PathBuf> {
+    let exe = crate::wine::somtum_osu_exe()?;
+    let unix = exe.strip_prefix("Z:")?.replace('\\', "/");
+    Path::new(&unix).parent().map(PathBuf::from)
 }
 
 /// osu-winello keeps the folder it installed osu! in (a Linux path) in osuconfig/osupath.
@@ -214,10 +223,31 @@ pub fn stable_client(args: &[String]) -> R<Option<String>> {
     }
 
     #[cfg(unix)]
-    let wine = {
-        let mut command = crate::sys::steam_run_prefix(args, false)?;
-        command.extend([crate::stable::osu_wine()?.to_string_lossy().into_owned(), "--wine".into()]);
-        command
+    let winello_cfg = crate::winello_cfg::WinelloConfig::load();
+    #[cfg(unix)]
+    let (wine, somtum_envs, own_prefix) = {
+        let mut command = if winello_cfg.has_steam_run() {
+            vec![]
+        } else {
+            crate::sys::steam_run_prefix(args, false)?
+        };
+        command.extend(winello_cfg.pre_launch_args.iter().cloned());
+        match crate::wine::active_env(&s) {
+            crate::wine::WineEnv::Somtum if crate::wine::somtum_wine_state().usable() => {
+                let bin = crate::wine::somtum_wine_binary()
+                    .ok_or_else(|| crate::out::Fail("Somtum's Wine binary disappeared.".into()))?;
+                command.push(bin.to_string_lossy().into_owned());
+                (command, crate::wine::somtum_env_vars(), true)
+            }
+            _ => {
+                command.extend([
+                    crate::stable::osu_wine()?.to_string_lossy().into_owned(),
+                    "n".into(),
+                    "--wine".into(),
+                ]);
+                (command, vec![], false)
+            }
+        }
     };
     #[cfg(windows)]
     let wine: Vec<String> = vec![];
@@ -267,10 +297,21 @@ pub fn stable_client(args: &[String]) -> R<Option<String>> {
     let osu_path = game_path(&osu_dir);
     write_config(&folder, &osu_path)?;
     crate::stable::start_otd_relay();
+    #[cfg(unix)]
+    winello_cfg.log_loaded();
     say("Starting osu!...");
     let mut command = wine;
     command.push(if cfg!(windows) { folder.join(EXE).to_string_lossy().into_owned() } else { winepath(&folder.join(EXE)) });
-    start(&command, &folder, true, &[("SOMTUM_OSU_DIR", osu_path.as_str())])?;
+    #[cfg(unix)]
+    command.extend(winello_cfg.post_launch_args.iter().cloned());
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut envs: Vec<(&str, &str)> = vec![("SOMTUM_OSU_DIR", osu_path.as_str())];
+    #[cfg(unix)]
+    {
+        envs.extend(somtum_envs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        envs.extend(winello_cfg.env_pairs(own_prefix));
+    }
+    start(&command, &folder, true, &envs)?;
     Ok(Some("osu! started.".into()))
 }
 

@@ -134,14 +134,28 @@ pub fn start(command: &[String], cwd: &Path, with_game_env: bool, envs: &[(&str,
     log(&format!("Starting: {} (in {})", command.join(" "), cwd.display()));
     let mut cmd = parent_shell(command);
     cmd.current_dir(cwd);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
     if with_game_env {
         game_env(&mut cmd);
     }
-    // Named after what's started (the AppImage or the .exe, not the steam-run or Wine in front of it).
-    let target = command.last().map(String::as_str).unwrap_or("game");
+    for (k, v) in envs {
+        if *k == "DISPLAY" && v.is_empty() {
+            cmd.env_remove(k);
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    // Named after what's started (the AppImage or the .exe, not the steam-run, Wine or trailing flags).
+    let target = command
+        .iter()
+        .rev()
+        .find(|s| {
+            let lower = s.to_ascii_lowercase();
+            lower.ends_with(".exe") || lower.ends_with(".appimage") || s.ends_with("/AppRun")
+        })
+        .or_else(|| command.iter().rev().find(|s| !s.starts_with('-')))
+        .or_else(|| command.last())
+        .map(String::as_str)
+        .unwrap_or("game");
     let name = target.rsplit(['/', '\\']).next().unwrap_or(target);
     let name = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
     let (child, output) = spawn_logged(&mut cmd, name).map_err(|e| Fail(format!("{} couldn't start ({e}).", command[0])))?;
@@ -334,45 +348,74 @@ pub fn legacy_state(entry: &Build, settings: &Settings) -> LegacyState {
     LegacyState::Ready
 }
 
-/// Wine for the old builds: as chosen in the settings, else osu-winello's when there, else the system's.
-/// With steam-run in front of it where that's wanted (NixOS).
-#[allow(clippy::needless_return)]
-pub fn legacy_wine(args: &[String]) -> R<Vec<String>> {
-    // Windows: the builds are Windows programs, started as they are.
-    #[cfg(windows)]
-    return {
-        let _ = args;
-        Ok(vec![])
+#[cfg(unix)]
+struct LegacyWine {
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+    own_prefix: bool,
+}
+
+/// Wine for the old builds: as chosen in the settings, else osu-winello's when there, else Somtum's Wine / system's.
+/// With steam-run and osu-winello PRE_LAUNCH_ARGS in front of it where wanted.
+#[cfg(unix)]
+fn legacy_wine_unix(args: &[String], winello_cfg: &crate::winello_cfg::WinelloConfig) -> R<LegacyWine> {
+    let mut command = if winello_cfg.has_steam_run() {
+        vec![]
+    } else {
+        steam_run_prefix(args, false)?
     };
-    #[cfg(unix)]
-    return {
-        let mut command = steam_run_prefix(args, false)?;
-        command.extend(legacy_wine_command()?);
-        Ok(command)
-    };
+    command.extend(winello_cfg.pre_launch_args.iter().cloned());
+    let chosen = legacy_wine_command()?;
+    command.extend(chosen.args);
+    Ok(LegacyWine { args: command, envs: chosen.envs, own_prefix: chosen.own_prefix })
 }
 
 #[cfg(unix)]
-fn legacy_wine_command() -> R<Vec<String>> {
+fn legacy_wine_command() -> R<LegacyWine> {
     let s = Settings::load();
-    let osu_wine_cmd = || -> R<Vec<String>> { Ok(vec![osu_wine()?.to_string_lossy().into_owned(), "--wine".into()]) };
+    let osu_wine_cmd = || -> R<LegacyWine> {
+        Ok(LegacyWine {
+            args: vec![osu_wine()?.to_string_lossy().into_owned(), "n".into(), "--wine".into()],
+            envs: vec![],
+            own_prefix: false,
+        })
+    };
     match s.str("legacy_wine").as_deref().unwrap_or("auto") {
         "osu-wine" => osu_wine_cmd(),
         "wine" => {
             if which("wine").is_none() {
                 return fail("The system's wine wasn't found. Install Wine, or pick another one in the settings.");
             }
-            Ok(vec!["wine".into()])
+            Ok(LegacyWine { args: vec!["wine".into()], envs: vec![], own_prefix: true })
         }
         "custom" => match s.str("legacy_wine_path") {
-            Some(p) if crate::sys::is_executable(Path::new(&p)) => Ok(vec![p]),
+            Some(p) if crate::sys::is_executable(Path::new(&p)) => {
+                Ok(LegacyWine { args: vec![p], envs: vec![], own_prefix: true })
+            }
             _ => fail("The Wine chosen in the settings wasn't found. Choose it again, or pick another one."),
         },
         _ => {
+            if matches!(crate::wine::active_env(&s), crate::wine::WineEnv::Somtum) && crate::wine::somtum_wine_state().usable() {
+                if let Some(bin) = crate::wine::somtum_wine_binary() {
+                    return Ok(LegacyWine {
+                        args: vec![bin.to_string_lossy().into_owned()],
+                        envs: crate::wine::somtum_env_vars(),
+                        own_prefix: true,
+                    });
+                }
+            }
             if find_osu_wine().is_some() {
                 osu_wine_cmd()
+            } else if crate::wine::somtum_wine_state().usable() {
+                let bin = crate::wine::somtum_wine_binary()
+                    .ok_or_else(|| Fail("Somtum's Wine binary disappeared.".into()))?;
+                Ok(LegacyWine {
+                    args: vec![bin.to_string_lossy().into_owned()],
+                    envs: crate::wine::somtum_env_vars(),
+                    own_prefix: true,
+                })
             } else if which("wine").is_some() {
-                Ok(vec!["wine".into()])
+                Ok(LegacyWine { args: vec!["wine".into()], envs: vec![], own_prefix: true })
             } else {
                 fail(format!(
                     "The legacy clients need Wine with .NET. The easiest way is osu-winello, which sets it up for osu!:\n{WINELLO}"
@@ -434,7 +477,15 @@ pub fn legacy(args: &[String]) -> R<Option<String>> {
     let entry = builds.iter().find(|b| b.build.eq_ignore_ascii_case(&name));
     let folder = legacy_dir().join(entry.map(|e| e.build.as_str()).unwrap_or(&name));
     let exe = folder.join("osu!.exe");
-    let wine = legacy_wine(args)?; // before downloading: no point getting a build that can't start
+    #[cfg(unix)]
+    let winello_cfg = crate::winello_cfg::WinelloConfig::load();
+    #[cfg(unix)]
+    let LegacyWine { args: wine, envs: somtum_envs, own_prefix } = legacy_wine_unix(args, &winello_cfg)?; // before downloading: no point getting a build that can't start
+    #[cfg(windows)]
+    let wine: Vec<String> = {
+        let _ = args;
+        vec![]
+    };
 
     match entry {
         Some(entry) if legacy_state(entry, &s) != LegacyState::Ready => {
@@ -473,10 +524,22 @@ pub fn legacy(args: &[String]) -> R<Option<String>> {
     let last = entry.map(|e| e.build.clone()).unwrap_or(name);
     settings::set_str("last_legacy_build", &last)?;
     start_otd_relay();
+    #[cfg(unix)]
+    winello_cfg.log_loaded();
     say(&format!("Starting {last}..."));
     let mut command = wine;
     command.push(winepath(&exe));
-    start(&command, &folder, true, &[])?;
+    #[cfg(unix)]
+    command.extend(winello_cfg.post_launch_args.iter().cloned());
+    #[cfg(unix)]
+    let envs: Vec<(&str, &str)> = {
+        let mut v: Vec<(&str, &str)> = somtum_envs.iter().map(|(k, val)| (k.as_str(), val.as_str())).collect();
+        v.extend(winello_cfg.env_pairs(own_prefix));
+        v
+    };
+    #[cfg(windows)]
+    let envs: Vec<(&str, &str)> = vec![];
+    start(&command, &folder, true, &envs)?;
     Ok(Some(format!("{last} started.")))
 }
 

@@ -24,6 +24,8 @@ mod sys;
 // Only Windows installs Velopack packages; the helpers are here (and tested) on both.
 #[cfg_attr(unix, allow(dead_code))]
 mod velopack;
+#[cfg_attr(windows, allow(dead_code))]
+mod winello_cfg;
 #[cfg(unix)]
 mod wine;
 #[cfg(windows)]
@@ -194,6 +196,9 @@ fn wine_command(args: &[String]) -> R<Option<String>> {
             };
             say_state("osu-winello", wine::winello_state());
             say_state("Somtum's Wine", wine::somtum_wine_state());
+            if let Some(cfg) = winello_cfg::WinelloConfig::load().summary() {
+                say(&format!("  winello config: {cfg}"));
+            }
             Ok(None)
         }
         Some("install") => {

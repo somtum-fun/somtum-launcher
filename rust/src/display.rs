@@ -156,6 +156,19 @@ fn nix_store_dirs(libs: &[&str]) -> Option<Vec<String>> {
             dirs.push(dir);
         }
     }
+    // Optional GPU loader libraries so wgpu can use hardware acceleration on NixOS when available
+    // (iced falls back to tiny-skia automatically when they aren't).
+    for (lib, pkg) in [("libvulkan.so.1", "-vulkan-loader-"), ("libEGL.so.1", "-libglvnd-")] {
+        if let Some(found) = entries.iter().find(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            name.contains(pkg) && !name.ends_with(".drv") && p.join("lib").join(lib).exists()
+        }) {
+            let dir = found.join("lib").to_string_lossy().into_owned();
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
     Some(dirs)
 }
 
