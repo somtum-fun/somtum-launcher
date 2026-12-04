@@ -1,5 +1,5 @@
 //! The launcher's window (iced: wgpu hardware rendering when available, tiny-skia software fallback otherwise).
-//! Navigation rail on the left, card-structured client/settings page on the right, status and progress bar below.
+//! Navigation rail on the left, client/settings page on the right, status and progress bar below.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,13 +32,13 @@ const ICON: &[u8] = include_bytes!("../../linux/assets/somtum-launcher-256.png")
 /// and the window showed a box where none of the installed ones did.
 const ARROW: &[u8] = include_bytes!("../assets/arrow.png");
 
-// Modern dark card palette.
-const BG: Color = rgb(0x1B1B1F);
-const RAIL: Color = rgb(0x141417);
-const RAIL_LINE: Color = rgb(0x26262C);
-const CARD: Color = rgb(0x252529);
-const INPUT_BG: Color = rgb(0x1C1C20);
-const FG: Color = rgb(0xF0F0F3);
+// Clean dark desktop palette.
+const BG: Color = rgb(0x1B1B1E);
+const RAIL: Color = rgb(0x151518);
+const RAIL_LINE: Color = rgb(0x26262B);
+const CARD: Color = rgb(0x232327);
+const INPUT_BG: Color = rgb(0x1A1A1E);
+const FG: Color = rgb(0xEFEFF2);
 const SUBTLE: Color = rgb(0x9C9CA6);
 const MUTED: Color = rgb(0x6E6E78);
 const GREEN: Color = rgb(0x9CCB6B);
@@ -46,13 +46,13 @@ const GREEN_HOVER: Color = rgb(0xB2DC86);
 const GREEN_DARK: Color = rgb(0x14200C);
 const AMBER: Color = rgb(0xE8B04A);
 const BLUE: Color = rgb(0x7CC4EE);
-const NAV_HOVER: Color = rgb(0x202026);
-const NAV_ON: Color = rgb(0x232C1E);
-const QUIET: Color = rgb(0x2F2F36);
-const QUIET_HOVER: Color = rgb(0x3B3B44);
-const LINE: Color = rgb(0x35353C);
-const LINE_HOVER: Color = rgb(0x4E4E58);
-const CODE: Color = rgb(0x19191D);
+const NAV_HOVER: Color = rgb(0x202025);
+const NAV_ON: Color = rgb(0x252C20);
+const QUIET: Color = rgb(0x2D2D33);
+const QUIET_HOVER: Color = rgb(0x383840);
+const LINE: Color = rgb(0x303036);
+const LINE_HOVER: Color = rgb(0x474750);
+const CODE: Color = rgb(0x18181B);
 const RED: Color = rgb(0xF2645A);
 
 const fn rgb(hex: u32) -> Color {
@@ -372,6 +372,20 @@ fn job<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> impl std
 
 fn mb(size: Option<u64>) -> String {
     size.map(|s| format!(" ({:.0} MB)", s as f64 / 1048576.0)).unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn short_env_status(label: &str, st: &crate::wine::EnvState, active_here: bool) -> String {
+    use crate::wine::EnvState;
+    let tag = if active_here { " (in use)" } else { "" };
+    match st {
+        EnvState::Usable => format!("{label}: ready{tag}"),
+        EnvState::NotInstalled(_) => format!("{label}: not installed"),
+        EnvState::OsuMissing(_) => format!("{label}: osu! not set up yet"),
+        EnvState::NotOnArch(_) => format!("{label}: not available on ARM"),
+        EnvState::FlatpakSandbox(_) => format!("{label}: unavailable inside Flatpak"),
+        EnvState::Broken(r) => format!("{label}: {r}"),
+    }
 }
 
 impl App {
@@ -870,14 +884,14 @@ impl App {
 
     fn view(&self) -> Element<'_, Msg> {
         SHOWN.store(true, Ordering::Relaxed);
-        let brand = container(image(logo()).width(168).height(60).content_fit(iced::ContentFit::Contain))
-            .padding(Padding { top: 24.0, right: 20.0, bottom: 20.0, left: 20.0 });
+        let brand = container(image(logo()).width(160).height(58).content_fit(iced::ContentFit::Contain))
+            .padding(Padding { top: 24.0, right: 18.0, bottom: 20.0, left: 18.0 });
         let mut rail = column![brand];
-        let mut nav = Column::new().spacing(4);
+        let mut nav = Column::new().spacing(2);
         for (page, label) in [
-            (Page::Lazer, LAZER_NAME),
+            (Page::Lazer, "TumThai"),
             (Page::Stable, "Stable"),
-            (Page::Legacy, "Legacy (2008–2015)"),
+            (Page::Legacy, "Legacy"),
             (Page::Settings, "Settings"),
         ] {
             nav = nav.push(nav_button(label, self.page == page, Msg::Nav(page)));
@@ -885,7 +899,7 @@ impl App {
         rail = rail.push(nav).push(Space::with_height(Length::Fill));
 
         let mut bottom = Column::new()
-            .padding(Padding { top: 14.0, right: 16.0, bottom: 18.0, left: 16.0 })
+            .padding(Padding { top: 12.0, right: 16.0, bottom: 18.0, left: 16.0 })
             .spacing(8);
         bottom = bottom.push(divider());
         bottom = bottom.push(Space::with_height(2));
@@ -896,13 +910,13 @@ impl App {
         }
         bottom = bottom.push(
             column![
-                text(format!("Launcher {VERSION}")).size(12).color(SUBTLE),
-                text(SERVER_NAME).size(11).color(MUTED),
+                text(format!("Launcher {VERSION}")).size(12).color(SUBTLE).wrapping(text::Wrapping::None),
+                text(SERVER_NAME).size(11).color(MUTED).wrapping(text::Wrapping::None),
             ]
             .spacing(2),
         );
         rail = rail.push(bottom);
-        let rail = container(rail).width(216).height(Length::Fill).style(|_| container::Style {
+        let rail = container(rail).width(204).height(Length::Fill).style(|_| container::Style {
             background: Some(Background::Color(RAIL)),
             ..Default::default()
         });
@@ -917,7 +931,7 @@ impl App {
             Page::Legacy => self.legacy_page(),
             Page::Settings => self.settings_page(),
         };
-        let page = scrollable(container(page).width(Length::Fill).padding(Padding { top: 26.0, right: 32.0, bottom: 16.0, left: 32.0 }))
+        let page = scrollable(container(page).width(Length::Fill).padding(Padding { top: 26.0, right: 32.0, bottom: 20.0, left: 32.0 }))
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(6).scroller_width(6).margin(3),
             ))
@@ -925,7 +939,7 @@ impl App {
             .height(Length::Fill)
             .width(Length::Fill);
 
-        let mut status = Column::new().padding(Padding { top: 6.0, right: 32.0, bottom: 20.0, left: 32.0 });
+        let mut status = Column::new().padding(Padding { top: 6.0, right: 32.0, bottom: 18.0, left: 32.0 });
         if !self.status.is_empty() || self.progress.is_some() {
             status = status.push(divider()).push(Space::with_height(10));
         }
@@ -1032,12 +1046,11 @@ impl App {
 
         let label = if snap.running_lazer { "Running" } else { label };
         let mut launch_card = column![
-            field_label("RELEASE STREAM"),
             pick_list(self.streams.as_slice(), Some(stream), Msg::Stream)
                 .width(320)
                 .style(dropdown)
                 .menu_style(dropdown_menu),
-            Space::with_height(6),
+            Space::with_height(4),
             text(state),
         ]
         .spacing(6);
@@ -1045,7 +1058,7 @@ impl App {
             launch_card = launch_card.push(small(note));
         }
         launch_card = launch_card
-            .push(Space::with_height(10))
+            .push(Space::with_height(8))
             .push(play(label, (!self.busy && !snap.running_lazer).then_some(Msg::Lazer)));
 
         page.push(card(launch_card))
@@ -1102,9 +1115,9 @@ impl App {
             if cfg!(windows) {
                 page = page.push(card(
                     column![
-                        card_heading("Locate your osu! installation"),
+                        subhead("Your osu!.exe"),
                         small("Point the launcher at your existing osu!.exe so it can share your Songs, Skins and settings."),
-                        Space::with_height(4),
+                        Space::with_height(2),
                         self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
                     ]
                     .spacing(6),
@@ -1112,7 +1125,7 @@ impl App {
             } else {
                 let setup_body = match &snap.osu_wine {
                     None => column![
-                        card_heading("Set up osu-winello"),
+                        subhead("Set up osu-winello"),
                         text("osu-winello isn't installed yet. Install it first:"),
                         Space::with_height(4),
                         code_box("git clone https://github.com/NelloKudo/osu-winello.git\ncd osu-winello\nchmod +x ./osu-winello.sh\n./osu-winello.sh"),
@@ -1125,7 +1138,7 @@ impl App {
                     ]
                     .spacing(6),
                     Some(wine) => column![
-                        card_heading("Finish osu! first-time setup"),
+                        subhead("Finish osu! setup"),
                         text(format!("osu-winello: {}", wine.display())),
                         small("osu! hasn't been started yet: start it once with osu-wine, then press Check again."),
                     ]
@@ -1170,8 +1183,6 @@ impl App {
         };
 
         let mut body = column![
-            card_heading("Somtum Stable Client"),
-            field_label("STREAM"),
             pick_list(self.client_streams.as_slice(), Some(picked), Msg::ClientStream)
                 .width(320)
                 .style(dropdown)
@@ -1218,17 +1229,22 @@ impl App {
         {
             actions = actions.push(quiet("Edit winello config", (!self.busy).then_some(Msg::EditWinelloConfig)));
         }
-
-        if installed && self.confirm_uninstall {
-            actions = actions
-                .push(small("Remove the stable client? Your osu! folder stays."))
-                .push(quiet("Yes, uninstall", idle.then_some(Msg::UninstallClient(true))))
-                .push(quiet("Cancel", Some(Msg::UninstallClient(false))));
-        } else if installed {
+        if installed && !self.confirm_uninstall {
             actions = actions.push(quiet("Uninstall", idle.then_some(Msg::UninstallAsk)));
         }
 
         body = body.push(Space::with_height(4)).push(text(state)).push(Space::with_height(10)).push(actions);
+        if installed && self.confirm_uninstall {
+            body = body.push(Space::with_height(4)).push(
+                row![
+                    small("Remove the stable client? Your osu! folder stays."),
+                    quiet("Yes, uninstall", idle.then_some(Msg::UninstallClient(true))),
+                    quiet("Cancel", Some(Msg::UninstallClient(false))),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         card(body)
     }
 
@@ -1276,7 +1292,6 @@ impl App {
         .spacing(8);
 
         let mut build_card = column![
-            field_label("CLIENT BUILD (2008–2015)"),
             pick_list(self.build_choices.as_slice(), self.build.clone(), Msg::LegacyPick)
                 .placeholder("Pick a build")
                 .width(320)
@@ -1317,20 +1332,17 @@ impl App {
             );
         }
 
-        let mut page = column![header, card(build_card)].spacing(14);
+        let mut page = column![header].spacing(14);
         if !cfg!(windows) {
-            page = page.push(card(
-                column![
-                    card_heading("Wine compatibility tip"),
-                    small(
-                        "Some 2008–2015 builds may show an \"Application Error\" box from .NET while you play. If the game is still running, \
-                         don't press OK (that closes osu!): just click back on the game window and carry on.",
-                    ),
-                ]
-                .spacing(4),
+            page = page.push(warning_card(
+                "Legacy builds (2008–2015) on Linux / Wine are experimental and may not work as expected \
+                 (crashes, audio or graphics glitches, or .NET errors) until we find a better way to run them.\n\n\
+                 If an \"Application Error\" box from .NET pops up while osu! is still running, don't press OK \
+                 (that closes the game) — just click back on the game window and carry on."
+                    .into(),
             ));
         }
-        page
+        page.push(card(build_card))
     }
 
     /// A path field, with Choose... when the desktop has a file picker (zenity or kdialog).
@@ -1351,22 +1363,18 @@ impl App {
         let snap = &self.snap;
         let s = &snap.settings;
 
-        let header = column![
-            heading("Settings"),
-            subtle("Wine & compatibility, paths & launch options, and troubleshooting tools."),
-        ]
-        .spacing(6);
+        let header = column![heading("Settings")];
 
         if cfg!(windows) {
             let paths_card = card(
                 column![
-                    card_heading("Paths & Launch Options"),
-                    field_label("OSU! FOLDER (OSU!.EXE)"),
+                    card_heading("Paths & launch options"),
+                    subhead("osu! folder (osu!.exe)"),
                     self.entry("C:\\...\\osu!.exe", &self.osu_path_input, Field::OsuPath),
-                    Space::with_height(8),
+                    Space::with_height(6),
                     divider(),
                     Space::with_height(4),
-                    field_label("LAUNCHER FILES"),
+                    subhead("Launcher files"),
                     text(root().display().to_string()).size(13).font(mono()),
                     Space::with_height(4),
                     row![
@@ -1378,10 +1386,10 @@ impl App {
                 ]
                 .spacing(6),
             );
-            return column![header, paths_card, self.troubleshooting_card(), self.about_card()].spacing(14);
+            return column![header, paths_card, self.troubleshooting_card(), self.footer_links()].spacing(14);
         }
 
-        // ── Card 1: Wine & Compatibility (Linux) ──────────────────────────────────────────────────
+        // ── Card 1: Wine & compatibility (Linux) ──────────────────────────────────────────────────
         let osu_wine_hint = match &snap.osu_wine {
             Some(w) => format!("In use: {}", w.display()),
             None => "Not found. Leave this empty to use the one osu-winello installs.".into(),
@@ -1409,7 +1417,7 @@ impl App {
             "ICU was found: leave this off.".into()
         };
 
-        let mut wine_card = column![card_heading("Wine & Compatibility")].spacing(8);
+        let mut wine_card = column![card_heading("Wine & compatibility")].spacing(8);
 
         #[cfg(unix)]
         {
@@ -1419,22 +1427,16 @@ impl App {
             let env_choice = pick(&self.wine_env_choices, chosen.setting());
             let winello_state = snap.winello_state.clone().unwrap_or(EnvState::Usable);
             let somtum_state = snap.somtum_wine_state.clone().unwrap_or(EnvState::Usable);
-            let line = |label: &str, st: &EnvState, active_here: bool| -> String {
-                let tag = if active_here { " · in use" } else { "" };
-                match st {
-                    EnvState::Usable => format!("• {label}: ready{tag}"),
-                    other => format!("• {label}: {}{tag}", other.reason().unwrap_or("not usable")),
-                }
-            };
+
             wine_card = wine_card
-                .push(field_label("RUN OSU! WITH"))
+                .push(subhead("Run osu! with"))
                 .push(small(
                     "Pick the Wine environment for osu!(stable) and the legacy builds. Automatic uses \
-                     osu-winello when it's usable, otherwise downloads Somtum's own Wine.",
+                     osu-winello when it's usable, otherwise Somtum's own Wine.",
                 ))
                 .push(pick_list(self.wine_env_choices.as_slice(), Some(env_choice), Msg::WineEnv).style(dropdown).menu_style(dropdown_menu))
-                .push(small(line("osu-winello", &winello_state, matches!(active, WineEnv::Winello))))
-                .push(small(line("Somtum's Wine", &somtum_state, matches!(active, WineEnv::Somtum))));
+                .push(small(short_env_status("osu-winello", &winello_state, matches!(active, WineEnv::Winello))))
+                .push(small(short_env_status("Somtum's Wine", &somtum_state, matches!(active, WineEnv::Somtum))));
 
             let needs_somtum_install = matches!(somtum_state, EnvState::NotInstalled(_) | EnvState::OsuMissing(_))
                 && !matches!(somtum_state, EnvState::NotOnArch(_));
@@ -1453,32 +1455,26 @@ impl App {
         }
 
         wine_card = wine_card
-            .push(field_label("OSU-WINELLO"))
+            .push(subhead("osu-winello"))
             .push(self.entry(&snap.osu_wine_placeholder, &self.osu_wine_input, Field::OsuWine))
             .push(small(osu_wine_hint));
 
         #[cfg(unix)]
         {
             let cfg_text = match &snap.winello_cfg {
-                Some(path) => format!("Profile config: {path} (PRE_LAUNCH_ARGS, env vars and launch flags active)"),
-                None => format!("Profile config: none yet ({}/osuconfig/configs/*.cfg)", data_home().display()),
+                Some(path) => format!("Config: {path}"),
+                None => format!("No custom config in {}/osuconfig/configs yet.", data_home().display()),
             };
-            wine_card = wine_card.push(
-                row![
-                    small(cfg_text),
-                    horizontal_space(),
-                    quiet("Edit winello config", (!self.busy).then_some(Msg::EditWinelloConfig)),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            );
+            wine_card = wine_card
+                .push(small(cfg_text))
+                .push(row![quiet("Edit winello config", (!self.busy).then_some(Msg::EditWinelloConfig))].spacing(10));
         }
 
         wine_card = wine_card
             .push(Space::with_height(4))
             .push(divider())
             .push(Space::with_height(2))
-            .push(field_label("WINE FOR THE LEGACY CLIENTS"))
+            .push(subhead("Wine for legacy builds"))
             .push(pick_list(self.wine_choices.as_slice(), Some(wine_choice.clone()), Msg::WineChoice).style(dropdown).menu_style(dropdown_menu));
         if wine_choice.key == "custom" {
             wine_card = wine_card.push(self.entry("/path/to/wine", &self.wine_path_input, Field::WinePath));
@@ -1488,7 +1484,7 @@ impl App {
             .push(Space::with_height(4))
             .push(divider())
             .push(Space::with_height(2))
-            .push(field_label("STEAM-RUN (NIXOS AND THE LIKE)"))
+            .push(subhead("steam-run (NixOS)"))
             .push(small(format!(
                 "On NixOS the games can't find their libraries, because the system doesn't keep them where other distributions \
                  do. steam-run lends them those folders, as it does for Steam's games. Used for {LAZER_NAME}, stable and the legacy builds."
@@ -1499,7 +1495,7 @@ impl App {
             .push(Space::with_height(4))
             .push(divider())
             .push(Space::with_height(2))
-            .push(field_label(&format!("ICU (FOR {})", LAZER_NAME.to_uppercase())))
+            .push(subhead(&format!("ICU for {LAZER_NAME}")))
             .push(checkbox("Start without ICU", s.flag("lazer_no_icu")).on_toggle(Msg::NoIcu))
             .push(indented(small(format!(
                 "{LAZER_NAME} needs ICU, the library .NET uses for text, dates and sorting. Where it isn't there (NixOS, and some \
@@ -1514,11 +1510,11 @@ impl App {
             wine_card = wine_card.push(small(icu_hint));
         }
 
-        // ── Card 2: Paths & Launch Options ────────────────────────────────────────────────────────
+        // ── Card 2: Paths & launch options ────────────────────────────────────────────────────────
         let paths_card = card(
             column![
-                card_heading("Paths & Launch Options"),
-                field_label(&format!("START {} WITH", LAZER_NAME.to_uppercase())),
+                card_heading("Paths & launch options"),
+                subhead(&format!("Start {LAZER_NAME} with")),
                 small(format!(
                     "Programs to put in front of {LAZER_NAME} when it starts, separated by spaces, like Steam's launch options: \
                      for example gamemoderun (Feral GameMode), mangohud (the FPS overlay), or both. Settings such as \
@@ -1528,7 +1524,7 @@ impl App {
                 Space::with_height(6),
                 divider(),
                 Space::with_height(2),
-                field_label("LAUNCHER FILES"),
+                subhead("Launcher files"),
                 text(root().display().to_string()).size(13).font(mono()),
                 Space::with_height(2),
                 row![
@@ -1541,13 +1537,13 @@ impl App {
             .spacing(6),
         );
 
-        column![header, card(wine_card), paths_card, self.troubleshooting_card(), self.about_card()].spacing(14)
+        column![header, card(wine_card), paths_card, self.troubleshooting_card(), self.footer_links()].spacing(14)
     }
 
     fn troubleshooting_card(&self) -> Element<'_, Msg> {
         let s = &self.snap.settings;
         let mut body = column![
-            card_heading("Troubleshooting & Logs"),
+            card_heading("Troubleshooting & logs"),
             checkbox("Record logs (for crash reports)", s.flag("logging")).on_toggle(Msg::Logging),
             indented(small(format!(
                 "While this is on, everything the launcher starts writes a log: each game's own output (Wine and osu-wine \
@@ -1569,7 +1565,7 @@ impl App {
                     } else {
                         0.0
                     }))),
-                    text("Advanced options").size(13).color(FG),
+                    text("Advanced options").size(13).color(FG).wrapping(text::Wrapping::None),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -1595,40 +1591,38 @@ impl App {
         card(body)
     }
 
-    fn about_card(&self) -> Element<'_, Msg> {
-        card(
-            column![
-                field_label(&SERVER_NAME.to_uppercase()),
-                row![
-                    link("Website", &format!("https://osu.{SERVER_NAME}")),
-                    text("  ·  ").color(SUBTLE),
-                    link("Discord", DISCORD),
-                    text("  ·  ").color(SUBTLE),
-                    link("Help", &format!("https://osu.{SERVER_NAME}/wiki/Help_centre")),
-                ]
-                .align_y(Alignment::Center),
-                Space::with_height(2),
-                small(format!(
-                    "{SERVER_NAME} is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd."
-                )),
+    fn footer_links(&self) -> Element<'_, Msg> {
+        column![
+            Space::with_height(2),
+            row![
+                link("Website", &format!("https://osu.{SERVER_NAME}")),
+                text("  ·  ").color(SUBTLE),
+                link("Discord", DISCORD),
+                text("  ·  ").color(SUBTLE),
+                link("Help", &format!("https://osu.{SERVER_NAME}/wiki/Help_centre")),
             ]
-            .spacing(6),
-        )
+            .align_y(Alignment::Center),
+            small(format!(
+                "{SERVER_NAME} is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of ppy Pty Ltd."
+            )),
+        ]
+        .spacing(6)
+        .into()
     }
 }
 
 // ── small builders ─────────────────────────────────────────────────────────────────────────────
 
 fn heading<'a>(t: &str) -> iced::widget::Text<'a> {
-    text(t.to_string()).size(26).font(bold()).color(FG)
+    text(t.to_string()).size(25).font(bold()).color(FG)
 }
 
 fn card_heading<'a>(t: &str) -> iced::widget::Text<'a> {
     text(t.to_string()).size(16).font(bold()).color(FG)
 }
 
-fn field_label<'a>(t: &str) -> iced::widget::Text<'a> {
-    text(t.to_string()).size(11).font(bold()).color(SUBTLE)
+fn subhead<'a>(t: &str) -> iced::widget::Text<'a> {
+    text(t.to_string()).size(14).font(bold()).color(FG)
 }
 
 fn subtle<'a>(t: impl Into<String>) -> iced::widget::Text<'a> {
@@ -1660,7 +1654,7 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .padding(20)
         .style(|_| container::Style {
             background: Some(Background::Color(CARD)),
-            border: Border { radius: 10.0.into(), width: 1.0, color: LINE },
+            border: Border { radius: 9.0.into(), width: 1.0, color: LINE },
             ..Default::default()
         })
         .into()
@@ -1669,10 +1663,10 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
 fn warning_card<'a>(body: String) -> Element<'a, Msg> {
     container(text(body).size(13).color(AMBER))
         .width(Length::Fill)
-        .padding([12, 16])
+        .padding([13, 16])
         .style(|_| container::Style {
             background: Some(Background::Color(rgba(0xE8B04A, 0.08))),
-            border: Border { radius: 10.0.into(), width: 1.0, color: rgba(0xE8B04A, 0.30) },
+            border: Border { radius: 9.0.into(), width: 1.0, color: rgba(0xE8B04A, 0.28) },
             ..Default::default()
         })
         .into()
@@ -1691,17 +1685,17 @@ fn code_box<'a>(code: &str) -> Element<'a, Msg> {
 }
 
 fn badge<'a>(kind: BadgeKind) -> Element<'a, Msg> {
-    let (label, fg, bg, border) = match kind {
-        BadgeKind::Ready => ("Ready", GREEN, rgba(0x9CCB6B, 0.14), rgba(0x9CCB6B, 0.35)),
-        BadgeKind::Update => ("Update available", AMBER, rgba(0xE8B04A, 0.14), rgba(0xE8B04A, 0.35)),
-        BadgeKind::Running => ("Running", BLUE, rgba(0x7CC4EE, 0.15), rgba(0x7CC4EE, 0.38)),
-        BadgeKind::Missing => ("Not installed", SUBTLE, rgba(0xFFFFFF, 0.04), LINE),
+    let (label, fg, bg) = match kind {
+        BadgeKind::Ready => ("Ready", GREEN, rgba(0x9CCB6B, 0.14)),
+        BadgeKind::Update => ("Update available", AMBER, rgba(0xE8B04A, 0.14)),
+        BadgeKind::Running => ("Running", BLUE, rgba(0x7CC4EE, 0.15)),
+        BadgeKind::Missing => ("Not installed", SUBTLE, rgba(0xFFFFFF, 0.06)),
     };
-    container(text(label).size(12).font(bold()).color(fg))
+    container(text(label).size(12).font(bold()).color(fg).wrapping(text::Wrapping::None))
         .padding([3, 10])
         .style(move |_| container::Style {
             background: Some(Background::Color(bg)),
-            border: Border { radius: 999.0.into(), width: 1.0, color: border },
+            border: Border { radius: 999.0.into(), ..Default::default() },
             ..Default::default()
         })
         .into()
@@ -1712,17 +1706,14 @@ fn title_with_badge<'a>(title: &str, kind: BadgeKind) -> Element<'a, Msg> {
 }
 
 fn nav_button<'a>(label: &str, on: bool, msg: Msg) -> Element<'a, Msg> {
-    let indicator = container(Space::new(3, 18)).style(move |_| container::Style {
-        background: Some(Background::Color(if on { GREEN } else { Color::TRANSPARENT })),
-        border: Border { radius: 2.0.into(), ..Default::default() },
-        ..Default::default()
-    });
-    let label_el = text(label.to_string()).size(14).font(if on { bold() } else { ui_font() });
-    let content = row![indicator, label_el].spacing(10).align_y(Alignment::Center);
+    let label_el = text(label.to_string())
+        .size(14)
+        .font(if on { bold() } else { ui_font() })
+        .wrapping(text::Wrapping::None);
 
-    let b = button(content)
+    let b = button(label_el)
         .width(Length::Fill)
-        .padding([9, 12])
+        .padding([9, 14])
         .on_press(msg)
         .style(move |_, status| {
             let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -1741,11 +1732,7 @@ fn nav_button<'a>(label: &str, on: bool, msg: Msg) -> Element<'a, Msg> {
                 } else {
                     SUBTLE
                 },
-                border: Border {
-                    radius: 8.0.into(),
-                    width: if on { 1.0 } else { 0.0 },
-                    color: if on { rgba(0x9CCB6B, 0.25) } else { Color::TRANSPARENT },
-                },
+                border: Border { radius: 7.0.into(), ..Default::default() },
                 ..Default::default()
             }
         });
@@ -1753,28 +1740,31 @@ fn nav_button<'a>(label: &str, on: bool, msg: Msg) -> Element<'a, Msg> {
 }
 
 fn play<'a>(label: &str, msg: Option<Msg>) -> Element<'a, Msg> {
-    button(container(text(label.to_string()).size(17).font(bold())).center_x(Length::Fill))
-        .width(190)
-        .padding([12, 22])
-        .on_press_maybe(msg)
-        .style(|_, status| {
-            let (bg, fg) = match status {
-                button::Status::Disabled => (rgb(0x36363D), rgb(0x7A7A85)),
-                button::Status::Hovered | button::Status::Pressed => (GREEN_HOVER, GREEN_DARK),
-                _ => (GREEN, GREEN_DARK),
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                text_color: fg,
-                border: Border { radius: 8.0.into(), ..Default::default() },
-                ..Default::default()
-            }
-        })
-        .into()
+    button(
+        container(text(label.to_string()).size(17).font(bold()).wrapping(text::Wrapping::None))
+            .center_x(Length::Fill),
+    )
+    .width(176)
+    .padding([11, 20])
+    .on_press_maybe(msg)
+    .style(|_, status| {
+        let (bg, fg) = match status {
+            button::Status::Disabled => (rgb(0x36363D), rgb(0x7A7A85)),
+            button::Status::Hovered | button::Status::Pressed => (GREEN_HOVER, GREEN_DARK),
+            _ => (GREEN, GREEN_DARK),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: fg,
+            border: Border { radius: 8.0.into(), ..Default::default() },
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
 fn quiet<'a>(label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
-    button(text(label.into()).size(13))
+    button(text(label.into()).size(13).wrapping(text::Wrapping::None))
         .padding([8, 14])
         .on_press_maybe(msg)
         .style(|_, status| {
@@ -1794,24 +1784,27 @@ fn quiet<'a>(label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
 }
 
 fn accent_quiet<'a>(label: impl Into<String>, msg: Option<Msg>) -> Element<'a, Msg> {
-    button(container(text(label.into()).size(12).font(bold())).center_x(Length::Fill))
-        .width(Length::Fill)
-        .padding([7, 10])
-        .on_press_maybe(msg)
-        .style(|_, status| {
-            let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Background::Color(if hover { rgba(0x9CCB6B, 0.22) } else { rgba(0x9CCB6B, 0.13) })),
-                text_color: GREEN,
-                border: Border { radius: 7.0.into(), width: 1.0, color: rgba(0x9CCB6B, 0.35) },
-                ..Default::default()
-            }
-        })
-        .into()
+    button(
+        container(text(label.into()).size(12).font(bold()).wrapping(text::Wrapping::None))
+            .center_x(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([7, 10])
+    .on_press_maybe(msg)
+    .style(|_, status| {
+        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hover { rgba(0x9CCB6B, 0.22) } else { rgba(0x9CCB6B, 0.13) })),
+            text_color: GREEN,
+            border: Border { radius: 7.0.into(), width: 1.0, color: rgba(0x9CCB6B, 0.30) },
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
 fn link<'a>(label: &str, url: &str) -> Element<'a, Msg> {
-    button(text(label.to_string()).color(GREEN))
+    button(text(label.to_string()).color(GREEN).wrapping(text::Wrapping::None))
         .padding(0)
         .on_press(Msg::Link(url.to_string()))
         .style(|_, status| button::Style {
@@ -1867,7 +1860,7 @@ fn dropdown(_: &Theme, status: pick_list::Status) -> pick_list::Style {
         placeholder_color: SUBTLE,
         handle_color: SUBTLE,
         background: Background::Color(if matches!(status, pick_list::Status::Hovered | pick_list::Status::Opened) {
-            rgb(0x222228)
+            rgb(0x202026)
         } else {
             INPUT_BG
         }),
@@ -1887,7 +1880,7 @@ fn dropdown(_: &Theme, status: pick_list::Status) -> pick_list::Style {
 
 fn dropdown_menu(_: &Theme) -> iced::overlay::menu::Style {
     iced::overlay::menu::Style {
-        background: Background::Color(rgb(0x222228)),
+        background: Background::Color(rgb(0x202026)),
         border: Border { radius: 8.0.into(), width: 1.0, color: LINE_HOVER },
         text_color: FG,
         selected_text_color: GREEN_DARK,
@@ -1986,7 +1979,7 @@ fn run_window(page: Option<Page>, auto_lazer: bool) -> Result<(), String> {
         .settings(text_settings())
         .default_font(ui_font())
         .theme(|_| theme())
-        .window(window_settings(Size::new(860.0, 600.0), Some(Size::new(780.0, 500.0)), true))
+        .window(window_settings(Size::new(880.0, 600.0), Some(Size::new(820.0, 500.0)), true))
         .run_with(move || App::new(page, auto_lazer))
         .map_err(|e| e.to_string())
 }
@@ -2001,7 +1994,7 @@ pub fn message(body: &str, error: bool) {
     }
 
     fn view(state: &(String, bool)) -> Element<'_, Close> {
-        let ok = button(text("OK").size(13))
+        let ok = button(text("OK").size(13).wrapping(text::Wrapping::None))
             .padding([8, 18])
             .on_press(Close)
             .style(|_, status| {
@@ -2028,7 +2021,7 @@ pub fn message(body: &str, error: bool) {
         .padding(18)
         .style(|_| container::Style {
             background: Some(Background::Color(CARD)),
-            border: Border { radius: 10.0.into(), width: 1.0, color: LINE },
+            border: Border { radius: 9.0.into(), width: 1.0, color: LINE },
             ..Default::default()
         });
         container(box_card)
