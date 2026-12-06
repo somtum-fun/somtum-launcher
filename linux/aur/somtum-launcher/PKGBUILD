@@ -1,0 +1,59 @@
+# Maintainer: Phapoom Saksri <hello@mindhas403.dev>
+pkgname=somtum-launcher
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/somtum-fun/somtum-launcher"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme' 'winetricks')
+makedepends=('rust' 'cargo')
+optdepends=(
+    'osu-winello: play osu!(stable) via the community Wine for osu!'
+    'zenity: menu outside a terminal when the window cannot open'
+    'steam-run: run the games with bundled libraries on non-standard systems'
+    'xdg-utils: open URLs from in-game links'
+)
+provides=('somtum')
+# The owner's OpenPGP key will go here once it exists.
+validpgpkeys=()
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+# Filled by `updpkgsums` before publishing.
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release --features packaged
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --release --features packaged
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 "target/release/somtum" "$pkgdir/usr/bin/somtum"
+    install -Dm644 "linux/packaging/fun.somtum.Launcher.desktop" \
+        "$pkgdir/usr/share/applications/fun.somtum.Launcher.desktop"
+    install -Dm644 "linux/packaging/fun.somtum.TumThai.desktop" \
+        "$pkgdir/usr/share/applications/fun.somtum.TumThai.desktop"
+    install -Dm644 "linux/packaging/fun.somtum.Launcher.metainfo.xml" \
+        "$pkgdir/usr/share/metainfo/fun.somtum.Launcher.metainfo.xml"
+    for size in 48 128 256; do
+        install -Dm644 "linux/assets/somtum-launcher-${size}.png" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/somtum-launcher.png"
+        install -Dm644 "linux/assets/tumthai-${size}.png" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/tumthai.png"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

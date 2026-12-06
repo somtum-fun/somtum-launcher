@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dl.somtum.fun/manifest.schema.json",
+  "title": "dl manifest.json",
+  "description": "Download manifest served at https://dl.somtum.fun/manifest.json; read by Somtum Launcher and the website's download page. Add keys freely; never rename or remove one without updating every reader. Every object with a url also has size and sha256.",
+  "type": "object",
+  "required": ["self", "lazer", "lazer_next", "patcher", "anticheat", "legacy"],
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["url", "size", "sha256"],
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "May end in ?r=<first 10 hex of sha256> so Cloudflare serves a new file under a new link." },
+        "size": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "stableClientBuild": {
+      "allOf": [{ "$ref": "#/$defs/versionedFile" }],
+      "properties": {
+        "exe": { "$ref": "#/$defs/file", "description": "somtum-stable.exe on its own, taken from the zip (the download page's no-launcher option; it installs the rest itself)." }
+      }
+    },
+    "versionedFile": {
+      "allOf": [{ "$ref": "#/$defs/file" }],
+      "required": ["version"],
+      "properties": { "version": { "type": "string" } }
+    },
+    "lazerRelease": {
+      "type": "object",
+      "required": ["version", "linux_x64"],
+      "properties": {
+        "version": { "type": "string", "description": "TumThai: 2026.1106.0; TumThai!Next: 2026.1106.0-next." },
+        "version_hash": { "type": "string", "description": "MD5 of osu.Game.dll in the Windows portable zip." },
+        "windows_x64": { "$ref": "#/$defs/file" },
+        "windows_x64_portable": { "$ref": "#/$defs/file" },
+        "linux_x64": { "$ref": "#/$defs/file" },
+        "linux_arm64": { "$ref": "#/$defs/file" },
+        "linux_x64_tar": { "$ref": "#/$defs/file", "description": "The AppImage's files as a .tar.gz (AppRun at the top): launcher 2.0.0+ uses it without FUSE or on NixOS." },
+        "linux_arm64_tar": { "$ref": "#/$defs/file", "description": "As linux_x64_tar, for ARM." },
+        "macos_arm64": { "$ref": "#/$defs/file" },
+        "macos_x64": { "$ref": "#/$defs/file" },
+        "android": { "$ref": "#/$defs/file" }
+      }
+    }
+  },
+  "properties": {
+    "self": {
+      "description": "The main launcher. version = the Windows launcher's; each Linux entry carries its own version.",
+      "type": "object",
+      "required": ["version", "windows_x64"],
+      "properties": {
+        "version": { "type": "string" },
+        "windows_x64": { "$ref": "#/$defs/file" },
+        "windows_x64_setup": { "$ref": "#/$defs/file" },
+        "windows_x64_portable": { "$ref": "#/$defs/file" },
+        "linux_x64": { "$ref": "#/$defs/versionedFile", "description": "Read by the Python launchers (1.0.x) on every architecture and named by the download page's install line. From 2.0: linux/bootstrap.py, which fetches the right binary below." },
+        "linux_x86_64": { "$ref": "#/$defs/versionedFile", "description": "The Rust launcher, x86_64 (glibc 2.28+)." },
+        "linux_aarch64": { "$ref": "#/$defs/versionedFile", "description": "The Rust launcher, aarch64 (glibc 2.28+)." }
+      }
+    },
+    "self_classic": {
+      "description": "Planned: Somtum Launcher Classic (Windows XP to 8.1, legacy builds only).",
+      "type": "object",
+      "required": ["version", "windows_x86"],
+      "properties": {
+        "version": { "type": "string" },
+        "windows_x86": { "$ref": "#/$defs/file" }
+      }
+    },
+    "lazer": { "$ref": "#/$defs/lazerRelease" },
+    "lazer_next": { "$ref": "#/$defs/lazerRelease" },
+    "patcher": { "$ref": "#/$defs/versionedFile", "description": "The Somtum Patcher; stable is started through it." },
+    "anticheat": { "$ref": "#/$defs/versionedFile", "description": "Same file as patcher, kept for older readers." },
+    "stable_client": {
+      "type": "object",
+      "description": "Our own stable client (Somtum.Client: somtum-stable.exe and its dlls in one zip, no folder inside), per stream. version is what it logs in with (b<date>[.n]somtum<R>[stream]). Optional: launchers without it ignore it.",
+      "additionalProperties": false,
+      "properties": {
+        "stable40": { "$ref": "#/$defs/stableClientBuild" },
+        "cuttingedge": { "$ref": "#/$defs/stableClientBuild" }
+      }
+    },
+    "wine": {
+      "type": "object",
+      "description": "Somtum's Wine: NelloKudo/WineBuilder's wow64 wine-osu, downloaded straight from their GitHub release, pinned by sha256. Used when the player picks 'Somtum's Wine' in Settings → Run osu! with (or when osu-winello is not usable and the setting is Automatic). Optional: a launcher without it falls back to a hard-coded default or asks the player to pick osu-winello.",
+      "allOf": [{ "$ref": "#/$defs/versionedFile" }],
+      "properties": {
+        "linux_x86_64": {
+          "$ref": "#/$defs/file",
+          "description": "Per-architecture override: when present, used in place of the top-level url/size/sha256 on x86_64. Keeps the top-level set for launchers without per-arch support."
+        },
+        "linux_aarch64": { "$ref": "#/$defs/file" }
+      }
+    },
+    "legacy": {
+      "type": "array",
+      "description": "Newest first.",
+      "items": {
+        "allOf": [{ "$ref": "#/$defs/file" }],
+        "required": ["build", "year"],
+        "properties": {
+          "build": { "type": "string", "pattern": "^b[0-9]" },
+          "year": { "type": "integer" },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

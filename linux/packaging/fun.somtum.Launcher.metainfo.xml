@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>fun.somtum.Launcher</id>
+  <name>Somtum Launcher</name>
+  <summary>Plays somtum.fun's clients</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="fun.somtum">
+    <name>somtum.fun</name>
+  </developer>
+  <launchable type="desktop-id">fun.somtum.Launcher.desktop</launchable>
+
+  <description>
+    <p>
+      Somtum Launcher downloads, updates and starts the clients somtum.fun plays with: TumThai and
+      TumThai!Next (lazer), Somtum's osu!(stable) client, and the 2008-2015 legacy builds.
+    </p>
+    <p>
+      On Linux it can play osu!(stable) through osu-winello or Somtum's own Wine (a pinned
+      WineBuilder release, set up on its own). Everything downloaded lives under
+      <code>~/.local/share/somtum</code>; nothing starts with the computer.
+    </p>
+    <p>
+      somtum.fun is a fan-run server. It is not affiliated with ppy Pty Ltd; osu! is a trademark of
+      ppy Pty Ltd.
+    </p>
+  </description>
+
+  <categories>
+    <category>Game</category>
+  </categories>
+
+  <keywords>
+    <keyword>osu</keyword>
+    <keyword>somtum</keyword>
+    <keyword>tumthai</keyword>
+    <keyword>rhythm</keyword>
+  </keywords>
+
+  <url type="homepage">https://somtum.fun/</url>
+  <url type="bugtracker">https://github.com/somtum-fun/somtum-launcher/issues</url>
+
+  <content_rating type="oars-1.1" />
+
+  <provides>
+    <binary>somtum</binary>
+  </provides>
+
+  <releases>
+    <release version="2.0.0" date="2026-12-06">
+      <description>
+        <p>Initial 2.0.0 public release supporting TumThai, TumThai!Next, Somtum Client, and 2008-2015 legacy builds.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TumThai
+GenericName=somtum.fun lazer client
+Comment=somtum.fun's lazer client
+Exec=somtum lazer
+Icon=tumthai
+Terminal=false
+Categories=Game;
+Keywords=osu;lazer;somtum;rhythm;
+StartupNotify=true
+StartupWMClass=tumthai
