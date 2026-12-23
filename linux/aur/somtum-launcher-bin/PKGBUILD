@@ -1,7 +1,7 @@
 # Maintainer: Phapoom Saksri <hello@mindhas403.dev>
 pkgname=somtum-launcher-bin
 _pkgname=somtum-launcher
-pkgver=2.0.0
+pkgver=2.0.1
 pkgrel=1
 pkgdesc="Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)"
 arch=('x86_64' 'aarch64')

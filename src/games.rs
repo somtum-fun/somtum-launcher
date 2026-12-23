@@ -178,6 +178,7 @@ pub fn launch_prefix(settings: &Settings) -> Vec<String> {
 /// The anti-cheat ships next to every legacy build and our stable client. When it's gone, an antivirus took it
 /// (Windows Defender quarantines it as a false positive): starting anyway would only end in "verification timed
 /// out", so say what to do instead. Returns true when it's there.
+#[allow(dead_code)]
 pub fn pkms_present(folder: &Path) -> bool {
     folder.join("pkms.dll").exists()
 }
@@ -198,6 +199,7 @@ it on with \"Install .NET 3.5\" on the Legacy page (Windows asks for admin right
 pub const NET4_MISSING: &str = "Our stable client needs .NET Framework 4. Install .NET Framework 4.8 from Microsoft \
 (https://dotnet.microsoft.com/download/dotnet-framework/net48), then press Play again.";
 
+#[allow(dead_code)]
 pub const PKMS_MISSING: &str = "Your antivirus (Windows Security / Defender) removed somtum.fun's anti-cheat (pkms.dll), so you \
 can't log in or submit scores.\n\nRestore it: Windows Security > Virus & threat protection > Protection history > pkms.dll > \
 Actions > Restore (or Allow on device). Then press Play again: the launcher downloads this build again if the file is still \

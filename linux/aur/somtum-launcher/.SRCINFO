@@ -1,6 +1,6 @@
 pkgbase = somtum-launcher
 	pkgdesc = Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)
-	pkgver = 2.0.0
+	pkgver = 2.0.1
 	pkgrel = 1
 	url = https://github.com/somtum-fun/somtum-launcher
 	arch = x86_64

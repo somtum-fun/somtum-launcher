@@ -276,16 +276,7 @@ pub fn stable_client(args: &[String]) -> R<Option<String>> {
     if !crate::games::net_framework().1 {
         return fail(crate::games::NET4_MISSING);
     }
-    if !crate::games::pkms_present(&folder) {
-        // Forget the install so the next Play downloads it again (after the player allowed the file).
-        let mut s = Settings::load();
-        if let Some(m) = s.0.get_mut(INSTALLED_KEY).and_then(Value::as_object_mut) {
-            m.remove(&stream);
-        }
-        let _ = s.save();
-        crate::logs::log(&format!("pkms.dll missing in {}", folder.display()));
-        return fail(crate::games::PKMS_MISSING);
-    }
+    let _ = fs::remove_file(folder.join("pkms.dll"));
     let missing = copy_natives(&osu_dir, &folder);
     if !missing.is_empty() {
         return fail(format!(

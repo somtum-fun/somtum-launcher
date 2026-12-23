@@ -47,9 +47,9 @@
   </provides>
 
   <releases>
-    <release version="2.0.0" date="2026-12-06">
+    <release version="2.0.1" date="2026-12-06">
       <description>
-        <p>Initial 2.0.0 public release supporting TumThai, TumThai!Next, Somtum Client, and 2008-2015 legacy builds.</p>
+        <p>Initial 2.0.1 public release supporting TumThai, TumThai!Next, Somtum Client, and 2008-2015 legacy builds.</p>
       </description>
     </release>
   </releases>

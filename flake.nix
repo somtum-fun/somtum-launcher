@@ -11,7 +11,7 @@
       let
         pkgs = import nixpkgs { inherit system; };
 
-        version = "2.0.0";
+        version = "2.0.1";
 
         # The launcher itself, built with the `packaged` feature so it never writes to ~/.local/bin
         # or ~/.local/share/applications; the Nix module below installs the desktop entries.
