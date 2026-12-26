@@ -31,6 +31,33 @@ fn reason(e: &ureq::Error) -> String {
     }
 }
 
+// The key is embedded by the build, never read from the feed or runtime environment.
+// A signed build verifies both the network response and its offline cache.
+fn parse_manifest(bytes: &[u8]) -> Option<Value> {
+    match option_env!("SOMTUM_MANIFEST_PUBLIC_KEY") {
+        None => serde_json::from_slice(bytes).ok(),
+        Some(key) => {
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+            verify_manifest(bytes, &hex::decode(key).ok()?, &dl_host(), now)
+        }
+    }
+}
+
+fn verify_manifest(bytes: &[u8], key: &[u8], host: &str, now: u64) -> Option<Value> {
+    let envelope: Value = serde_json::from_slice(bytes).ok()?;
+    let payload = envelope.get("payload")?.as_str()?;
+    let signature = hex::decode(envelope.get("signature")?.as_str()?).ok()?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(payload.as_bytes(), &signature)
+        .ok()?;
+    let mut signed: Value = serde_json::from_str(payload).ok()?;
+    if signed.get("host")?.as_str()? != host || signed.get("expires")?.as_u64()? <= now {
+        return None;
+    }
+    let list = signed.get_mut("manifest")?.take();
+    list.is_object().then_some(list)
+}
+
 /// The list: the saved copy while it's under CACHE_SECONDS old, else a fresh one, else the saved one.
 pub fn manifest(force: bool) -> Option<Value> {
     let cache = manifest_cache();
@@ -39,7 +66,7 @@ pub fn manifest(force: bool) -> Option<Value> {
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age.as_secs() < CACHE_SECONDS);
-    let saved = || fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let saved = || fs::read(&cache).ok().and_then(|b| parse_manifest(&b));
     if fresh && !force {
         if let Some(v) = saved() {
             return Some(v);
@@ -50,7 +77,7 @@ pub fn manifest(force: bool) -> Option<Value> {
         .call()
         .map_err(|e| reason(&e))
         .and_then(|r| r.into_string().map_err(|e| e.to_string()))
-        .and_then(|text| serde_json::from_str::<Value>(&text).map(|v| (text, v)).map_err(|e| e.to_string()));
+        .and_then(|text| parse_manifest(text.as_bytes()).map(|v| (text, v)).ok_or_else(|| "Invalid or expired release list".to_string()));
     match fetched {
         Ok((text, value)) => {
             let _ = fs::create_dir_all(root());
@@ -65,7 +92,7 @@ pub fn manifest(force: bool) -> Option<Value> {
     }
 }
 
-/// A download in the list: its url, and the size and SHA-256 when the list gives them.
+/// A download in the list: its URL, optional size and required SHA-256.
 #[derive(Clone, Debug, Default)]
 pub struct Item {
     pub url: String,
@@ -209,6 +236,25 @@ mod tests {
         assert_eq!(i.sha256.as_deref(), Some("abc"));
         assert!(Item::from(Some(&serde_json::json!({"url": ""}))).is_none());
         assert!(Item::from(None).is_none());
+    }
+
+    #[test]
+    fn signed_manifest_is_bound_to_host_and_expiry() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let document = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let key = pair.public_key().as_ref();
+        let payload = r#"{"host":"test","expires":100,"manifest":{"version":1}}"#;
+        let sig = hex::encode(pair.sign(payload.as_bytes()).as_ref());
+        let mut feed = serde_json::json!({"payload": payload, "signature": sig});
+        let data = serde_json::to_vec(&feed).unwrap();
+        assert_eq!(verify_manifest(&data, key, "test", 99).unwrap()["version"], 1);
+        assert!(verify_manifest(&data, key, "test", 100).is_none());
+        assert!(verify_manifest(&data, key, "other", 99).is_none());
+        assert!(verify_manifest(payload.as_bytes(), key, "test", 99).is_none());
+        feed["payload"] = payload.replace('1', "2").into();
+        assert!(verify_manifest(&serde_json::to_vec(&feed).unwrap(), key, "test", 99).is_none());
     }
 
     #[test]

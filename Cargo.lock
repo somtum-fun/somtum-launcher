@@ -3411,9 +3411,11 @@ version = "2.0.2"
 dependencies = [
  "chrono",
  "embed-resource",
+ "hex",
  "iced",
  "libc",
  "rfd",
+ "ring",
  "serde_json",
  "sha2",
  "tempfile",

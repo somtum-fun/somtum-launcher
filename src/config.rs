@@ -30,9 +30,17 @@ pub fn dl_host() -> String {
     format!("dl.{SERVER_NAME}")
 }
 
+fn manifest_filename() -> &'static str {
+    if option_env!("SOMTUM_MANIFEST_PUBLIC_KEY").is_some() {
+        "manifest.signed.json"
+    } else {
+        "manifest.json"
+    }
+}
+
 /// The download list. `SOMTUM_MANIFEST_URL` points it elsewhere, for testing.
 pub fn manifest_url() -> String {
-    std::env::var("SOMTUM_MANIFEST_URL").unwrap_or_else(|_| format!("https://{}/manifest.json", dl_host()))
+    std::env::var("SOMTUM_MANIFEST_URL").unwrap_or_else(|_| format!("https://{}/{}", dl_host(), manifest_filename()))
 }
 
 fn home() -> PathBuf {
@@ -95,7 +103,7 @@ pub fn settings_file() -> PathBuf {
 }
 
 pub fn manifest_cache() -> PathBuf {
-    root().join("manifest.json")
+    root().join(manifest_filename())
 }
 
 pub fn lazer_dir(next: bool) -> PathBuf {

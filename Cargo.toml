@@ -17,6 +17,8 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+ring = "0.17"
+hex = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The window: GPU-accelerated (wgpu) when a driver is available, software (tiny-skia) fallback otherwise; Fira Sans built in.
 iced = { version = "0.13.1", default-features = false, features = ["wgpu", "tiny-skia", "image", "tokio", "fira-sans"] }
