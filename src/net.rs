@@ -96,7 +96,7 @@ pub fn remove(path: &Path) {
 }
 
 /// Downloads through a .part file, carrying on from where an interrupted download stopped, and checks the
-/// size (and SHA-256, when the list gives one).
+/// size and mandatory SHA-256 before installation.
 pub fn download(item: &Item, destination: &Path, title: &str) -> R<()> {
     if let Some(dir) = destination.parent() {
         fs::create_dir_all(dir)?;
@@ -173,11 +173,12 @@ fn check(item: &Item, path: &Path) -> R<()> {
     if item.size.is_some_and(|s| s != size) {
         return fail("The download was incomplete. Please try again.");
     }
-    if let Some(expected) = &item.sha256 {
-        if &sha256_file(path)? != expected {
-            log(&format!("SHA-256 mismatch for {}", item.url));
-            return fail("The download was damaged on the way. Please try again.");
-        }
+    let Some(expected) = &item.sha256 else {
+        return fail("Missing download checksum. Refresh the release list and try again.");
+    };
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) || &sha256_file(path)? != expected {
+        log("SHA-256 mismatch");
+        return fail("The download was damaged on the way. Please try again.");
     }
     Ok(())
 }
@@ -219,6 +220,8 @@ mod tests {
         assert_eq!(sha256_file(&p).unwrap(), good);
         let ok = Item { url: "u".into(), size: Some(3), sha256: Some(good.into()) };
         assert!(check(&ok, &p).is_ok());
+        assert!(check(&Item { sha256: None, ..ok.clone() }, &p).is_err());
+        assert!(check(&Item { sha256: Some("0".repeat(64)), ..ok.clone() }, &p).is_err());
         let bad = Item { sha256: Some("00".into()), ..ok.clone() };
         assert!(check(&bad, &p).is_err());
         let short = Item { size: Some(4), ..ok };
