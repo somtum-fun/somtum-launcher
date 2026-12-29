@@ -387,7 +387,8 @@ fn main() {
             return;
         }
         Some("-v" | "--version") => {
-            say(&format!("{APP_NAME} {VERSION}"));
+            // Keep the full version label together so release tooling can check cross-built binaries.
+            say(concat!("Somtum Launcher ", env!("CARGO_PKG_VERSION")));
             return;
         }
         _ => {}

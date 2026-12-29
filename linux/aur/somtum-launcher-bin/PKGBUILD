@@ -1,13 +1,19 @@
 # Maintainer: Phapoom Saksri <hello@mindhas403.dev>
 pkgname=somtum-launcher-bin
 _pkgname=somtum-launcher
-pkgver=2.0.2
+pkgver=2.0.3
 pkgrel=1
 pkgdesc="Plays somtum.fun's clients (TumThai, osu!(stable), 2008-2015 legacy)"
-arch=('x86_64' 'aarch64')
+arch=('x86_64'
+    'aarch64')
 url="https://github.com/somtum-fun/somtum-launcher"
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'hicolor-icon-theme' 'winetricks')
+depends=('gcc-libs'
+    'glibc'
+    'fontconfig'
+    'freetype2'
+    'hicolor-icon-theme'
+    'winetricks')
 optdepends=(
     'osu-winello: play osu!(stable) via the community Wine for osu!'
     'zenity: menu outside a terminal when the window cannot open'
@@ -38,15 +44,19 @@ source=(
     "$pkgname-$pkgver-tumthai-icon-256::$_rel/tumthai-256.png"
     "$pkgname-$pkgver-LICENSE::$_rel/LICENSE"
 )
-# sha256sums filled by `updpkgsums` before publishing. SKIP keeps this file runnable in a lint/CI
-# container that does not have the release assets to hand.
-sha256sums_x86_64=('SKIP')
-sha256sums_aarch64=('SKIP')
+sha256sums_x86_64=('4e6729447b18298cd3e620ee90cdc0f65d7250c3036745b1e5614a1160eae031')
+sha256sums_aarch64=('eb0e7ef0424aba4435e71a29ac86ff9ff0178d05de0d3ed398a1536e92134f0a')
 sha256sums=(
-    'SKIP' 'SKIP' 'SKIP'
-    'SKIP' 'SKIP' 'SKIP'
-    'SKIP' 'SKIP' 'SKIP'
-    'SKIP'
+    'a0dda15284bea1e0a739079420b88a89656615988ef9ba0038c5f306666b23fb'
+    '9e0a5e3bd5673437a49c95ec2052f80c3f0a79b79bb4e86ab35002b41dcd111c'
+    '3fd0940f3e8f24002f7c6cb5e222c97d36bb3b6b03e570c3c6f13f3a7726f61c'
+    'fe0f026f6e0655eb984afb1404cc56ae0ef2099e22ddb9af030b711a0a56b842'
+    'cfb8f1c45f2fabbf1f178569ab35a019c459f2aba27b25c167b54e1f2f822f99'
+    '61e8509824e35f0250b6ced1a8b953cedd22ece27bf9cb8d044c69fd2934959c'
+    '8725a59bd0a0516ad2b114db0196fdce0668fbc6ec4fa429fbfe1259b1c487f2'
+    '047debe2ec341f39d3d73fe9200b7c9e471ff39ddd182322677256e7f8d16e8d'
+    '23e8a8fd0224b222fb2ca2ceae57325b589faf963ba822775bc2f58747f04186'
+    'b6387b09798fe418701a1b05c9c35dab502daf965db47c539a3ff9d0f17cdeb5'
 )
 
 package() {

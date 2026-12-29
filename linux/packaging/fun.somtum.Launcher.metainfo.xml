@@ -47,6 +47,11 @@
   </provides>
 
   <releases>
+    <release version="2.0.3" date="2026-12-29">
+      <description>
+        <p>Corrects the version shown in the launcher and used for update checks.</p>
+      </description>
+    </release>
     <release version="2.0.2" date="2026-12-06">
       <description>
         <p>Initial 2.0.2 public release supporting TumThai, TumThai!Next, Somtum Client, and 2008-2015 legacy builds.</p>
